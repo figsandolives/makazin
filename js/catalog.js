@@ -1175,7 +1175,11 @@ function categoriesPage(view, kind) {
   const PATHS = [C.path, C.items];
   const st = (S[C.state] ||= { trail: [], q: '' });
   const K = k => t(`pc.${kind}.${k}`);
-  let first = true, saving = false;
+  let first = true, saving = false, sortOff = null;
+  // Product categories carry sortOrder (1, 2, 3…) and the cashier shows them in that order.
+  // Same rule as the old page: numbered ones first, the rest after in their stored order.
+  const ordered = kind === 'product';
+  const sortVal = c => { const v = Number(c && c.sortOrder); return Number.isFinite(v) && v > 0 ? v : Infinity; };
 
   view.innerHTML = `
     ${pageHeader(C.route, `<button class="btn btn-ghost" data-pc="sub">${icon('folder')}<span>${t('pc.newSub')}</span></button>
@@ -1199,7 +1203,11 @@ function categoriesPage(view, kind) {
   const items = () => LIVE.cache[C.items] || {};
   const active = () => st.trail[st.trail.length - 1] || null;
   const itemsIn = id => Object.entries(items()).filter(([, it]) => it && it.categoryId === id);
-  const children = id => Object.entries(cats()).filter(([, c]) => c && (c.parentId || null) === id);
+  const children = id => {
+    const list = Object.entries(cats()).filter(([, c]) => c && (c.parentId || null) === id);
+    if (!ordered) return list;
+    return list.map((e, i) => [e, i]).sort((a, b) => (sortVal(a[0][1]) - sortVal(b[0][1])) || (a[1] - b[1])).map(x => x[0]);
+  };
   function subtree(rootId) {
     const ids = [rootId], all = Object.entries(cats());
     for (let i = 0; i < ids.length; i++) all.forEach(([id, c]) => { if (c && c.parentId === ids[i] && !ids.includes(id)) ids.push(id); });
@@ -1219,8 +1227,11 @@ function categoriesPage(view, kind) {
       + st.trail.map((id, i) => `${icon('chevRight', 'flip')}<button type="button" class="pc-crumb${i === st.trail.length - 1 ? ' on' : ''}" data-trail="${i + 1}">${esc(nameOf(cats()[id]) || '-')}</button>`).join(''));
     drawSeed(cur);
     const q = normQ(st.q);
-    const list = children(cur).filter(([, c]) => !q || normQ(`${c.nameAr || ''} ${c.nameEn || ''} ${kind === 'product' ? c.name || '' : ''}`).includes(q))
-      .sort((a, b) => nameOf(a[1]).localeCompare(nameOf(b[1])));
+    const sibs = children(cur), pos = new Map(sibs.map(([id], i) => [id, i + 1]));
+    const list = sibs.filter(([, c]) => !q || normQ(`${c.nameAr || ''} ${c.nameEn || ''} ${kind === 'product' ? c.name || '' : ''}`).includes(q));
+    if (!ordered) list.sort((a, b) => nameOf(a[1]).localeCompare(nameOf(b[1])));
+    const canDrag = ordered && !q && list.length > 1;
+    grid.classList.toggle('pc-sortable', canDrag);
     setHtml(grid, list.length ? list.map(([id, c], i) => {
       // Materials: count everything under the folder, so a main folder doesn't read «0»
       const subs = children(id).length, n = kind === 'material' && subs ? (() => { const ids = new Set(subtree(id)); return Object.values(items()).filter(it => it && ids.has(it.categoryId)).length; })() : itemsIn(id).length;
@@ -1228,7 +1239,7 @@ function categoriesPage(view, kind) {
       const alt = S.lang === 'ar' ? c.nameEn : c.nameAr;
       return `<div class="pc-tile${first ? ' row-in' : ''}" data-id="${esc(id)}" style="--r:${i}">
         <button type="button" class="pc-open" data-pc="open" aria-label="${t('pc.open')}: ${esc(nameOf(c))}">
-          <span class="pc-ic">${icon('folder')}</span>
+          ${ordered ? `<span class="pc-pos">${pos.get(id)}</span>` : ''}<span class="pc-ic">${icon('folder')}</span>
           <span class="pc-txt"><b>${esc(nameOf(c) || '-')}</b>${alt && alt !== nameOf(c) ? `<small>${esc(alt)}</small>` : ''}<em>${count}${subs && !(C.subCount && n === 0) ? ` · ${t('pc.subsN').replace('{n}', subs)}` : ''}</em></span>
         </button>
         <div class="row-acts">${rowMenuBtn()}
@@ -1245,7 +1256,101 @@ function categoriesPage(view, kind) {
           <button type="button" class="chip-x" data-pc="unlink" aria-label="${t('pc.removeItem')}" data-tip="${t('pc.removeItem')}">${icon('x')}</button></span>`).join('')
       : `<p class="muted pc-hint">${icon('info')}${K('noItems')}</p>`);
     first = false;
+    bindSort(canDrag ? grid : null);
     if (picker) drawPicker();
+  }
+
+  /* ---------- drag-and-drop order (product categories) ----------
+     Drag a card to its new place: the green numbers follow while dragging, and
+     the new order of this level is saved as sortOrder when the card is dropped. */
+  function bindSort(grid) {
+    if (sortOff) { sortOff(); sortOff = null; }
+    if (!grid) return;
+    let drag = null, lastSwap = 0;
+    const tiles = () => [...grid.querySelectorAll('.pc-tile[data-id]')];
+    const renumber = () => tiles().forEach((el, i) => {
+      const b = el.querySelector('.pc-pos'); if (b) b.textContent = i + 1;
+      const f = drag && drag.fly && el === drag.tile && drag.fly.querySelector('.pc-pos'); if (f) f.textContent = i + 1;
+    });
+    // Slide the other cards to their new places instead of jumping
+    function flip(change) {
+      const els = tiles().filter(el => el !== drag.tile), before = new Map(els.map(el => [el, el.getBoundingClientRect()]));
+      change();
+      els.forEach(el => {
+        const a = before.get(el), b = el.getBoundingClientRect(), dx = a.left - b.left, dy = a.top - b.top;
+        if (dx || dy) el.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: 160, easing: 'cubic-bezier(.2,.8,.2,1)' });
+      });
+    }
+    function start() {
+      const r = drag.tile.getBoundingClientRect();
+      drag.on = true; drag.dx = drag.x - r.left; drag.dy = drag.y - r.top;
+      const fly = drag.fly = drag.tile.cloneNode(true);
+      fly.classList.remove('row-in'); fly.classList.add('pc-fly');
+      Object.assign(fly.style, { width: `${r.width}px`, height: `${r.height}px`, left: `${r.left}px`, top: `${r.top}px` });
+      document.body.appendChild(fly);
+      drag.tile.classList.add('pc-ghost'); grid.classList.add('pc-sorting');
+      if (drag.touch && navigator.vibrate) navigator.vibrate(12);
+    }
+    function move(e) {
+      if (!drag || e.pointerId !== drag.pid) return;
+      const dist = Math.hypot(e.clientX - drag.x, e.clientY - drag.y);
+      if (!drag.on) {
+        if (drag.touch) { if (dist > 8) stop(); return; }   // a finger that moves before the long press is a scroll
+        if (dist < 5) return;
+        start();
+      }
+      e.preventDefault();
+      drag.fly.style.left = `${e.clientX - drag.dx}px`; drag.fly.style.top = `${e.clientY - drag.dy}px`;
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest('.pc-tile[data-id]');
+      if (!over || over === drag.tile || !grid.contains(over) || performance.now() - lastSwap < 170) return;
+      const list = tiles(), from = list.indexOf(drag.tile), to = list.indexOf(over);
+      flip(() => grid.insertBefore(drag.tile, from < to ? over.nextSibling : over));
+      lastSwap = performance.now();
+      renumber();
+    }
+    function stop() {
+      if (!drag) return;
+      clearTimeout(drag.timer);
+      window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', cancel);
+      if (drag.fly) drag.fly.remove();
+      drag.tile.classList.remove('pc-ghost'); grid.classList.remove('pc-sorting');
+      const was = drag; drag = null;
+      return was;
+    }
+    function cancel() {
+      const was = stop();
+      if (was && was.on) { was.order.forEach(id => { const el = grid.querySelector(`.pc-tile[data-id="${CSS.escape(id)}"]`); if (el) grid.appendChild(el); }); renumber(); }
+    }
+    async function up(e) {
+      if (!drag || e.pointerId !== drag.pid) return;
+      const was = stop();
+      if (!was.on) return;
+      // The release after a drag is not a click on the card
+      const eat = ev => { ev.preventDefault(); ev.stopPropagation(); };
+      grid.addEventListener('click', eat, true); setTimeout(() => grid.removeEventListener('click', eat, true), 60);
+      const ids = tiles().map(el => el.dataset.id);
+      if (ids.join() === was.order.join()) return;
+      const upd = {};
+      ids.forEach((id, i) => { if (cats()[id] && Number(cats()[id].sortOrder) !== i + 1) upd[`${C.path}/${id}/sortOrder`] = i + 1; });
+      if (!Object.keys(upd).length) return;
+      try { await LIVE.update(upd); toast(t('pc.orderSaved')); }
+      catch (ex) { toast(t('pm.saveFailed'), { tone: 'danger', ic: 'alert' }); draw(); }
+    }
+    const down = e => {
+      if (drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const tile = e.target.closest('.pc-tile[data-id]');
+      if (!tile || e.target.closest('.row-acts, .row-menu')) return;
+      drag = { tile, pid: e.pointerId, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType !== 'mouse', order: tiles().map(el => el.dataset.id) };
+      if (drag.touch) drag.timer = setTimeout(() => { if (drag && !drag.on) start(); }, 260);   // long press on phones
+      window.addEventListener('pointermove', move, { passive: false }); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', cancel);
+    };
+    // Once a finger has picked a card up, the page must not scroll under it
+    const noScroll = e => { if (drag && drag.on) e.preventDefault(); };
+    const noNative = e => e.preventDefault();
+    grid.addEventListener('pointerdown', down);
+    grid.addEventListener('touchmove', noScroll, { passive: false });
+    grid.addEventListener('dragstart', noNative);
+    sortOff = () => { cancel(); grid.removeEventListener('pointerdown', down); grid.removeEventListener('touchmove', noScroll); grid.removeEventListener('dragstart', noNative); };
   }
 
   /* ---------- the ready-made material folders (js/material-tree.js) ----------
@@ -1468,7 +1573,7 @@ function categoriesPage(view, kind) {
 
   const unsub = LIVE.watch(PATHS, draw);
   draw();
-  return () => { unsub(); closePicker(); freshDrawer(false); };
+  return () => { unsub(); closePicker(); freshDrawer(false); if (sortOff) { sortOff(); sortOff = null; } };
 }
 
 PAGES['product-categories'] = view => categoriesPage(view, 'product');

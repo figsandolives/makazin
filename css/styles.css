@@ -1390,6 +1390,15 @@ small.by { display: block; margin-top: 4px; font-size: .72rem; color: var(--text
 .pc-ic { display: grid; place-items: center; width: 42px; height: 42px; flex: none; border-radius: 12px; background: color-mix(in srgb, var(--warning) 16%, transparent); color: var(--warning); transition: transform var(--med) var(--spring); }
 .pc-tile:hover .pc-ic { transform: scale(1.08) rotate(-4deg); }
 .pc-ic .ic { width: 21px; height: 21px; }
+/* Product categories: order number + drag to reorder */
+.pc-pos { flex: none; display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; border-radius: 999px; background: var(--primary); color: #fff; font-size: 12.5px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.pc-sortable .pc-tile { cursor: grab; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.pc-sortable .pc-tile .pc-open { cursor: inherit; }
+.pc-sorting, .pc-sorting * { cursor: grabbing !important; }
+.pc-sorting .pc-tile:hover { transform: none; box-shadow: none; }
+.pc-tile.pc-ghost { border-style: dashed; border-color: var(--primary); background: var(--primary-soft); box-shadow: none; transform: none; }
+.pc-tile.pc-ghost > * { visibility: hidden; }
+.pc-fly { position: fixed; z-index: 9999; margin: 0; pointer-events: none; border-color: var(--primary); transform: rotate(1.5deg) scale(1.02); box-shadow: 0 22px 40px -18px rgba(0,0,0,.45); }
 .pc-txt { min-width: 0; display: flex; flex-direction: column; line-height: 1.35; }
 .pc-txt b { font-size: .92rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pc-txt small { font-size: .74rem; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
