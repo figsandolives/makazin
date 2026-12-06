@@ -247,23 +247,40 @@ window.MOCK_DB = (() => {
     return r;
   }
 
+  let mockOnline = null;
   return {
     database: () => ({ ref }),
     auth: async code => { await delay(400); if (Object.values(data.users).some(u => u.code === code)) return 'mock-' + code; throw Object.assign(new Error(''), { kind: 'invalid' }); },
     setToken: t => { token = t || ''; sessionStorage.setItem('mockToken', token); },
     hasToken: () => !!token,
-    // GET /accounting/online-orders on the platform server
-    platform: async path => {
-      await delay(500);
-      if (path !== '/accounting/online-orders') throw Object.assign(new Error('not found'), { status: 404 });
+    // GET /accounting/online-orders and POST /accounting/online-orders/edit on the platform server
+    // (same order shape as the platform: phone, areaName, paymentMethod knet/applepay/cash, items quantity/unitPrice)
+    platform: async (path, body) => {
+      await delay(400);
       const H = 3600000;
-      return [
-        { rawOrder: { orderId: 'B-3101', createdAt: now - 1 * H, branchId: 'hawalli', customerName: 'منيرة الرشيدي', customerPhone: '97771111', deliveryZoneName: 'حولي', mode: 'delivery', paymentMethod: 'online', subtotal: 7.5, deliveryFee: 1, total: 8.5, catalogType: 'bakery',
-          items: [{ productId: 'prd1', name: 'كرواسون زبدة', qty: 10, price: 0.45 }, { productId: 'prd3', name: 'كيكة الشوكولاتة', qty: 0.5, price: 6} ] } },
-        { rawOrder: { orderId: 'R-220', createdAt: now - 5 * H, branchId: 'yarmouk', customerName: 'Fahad', phone: '96660000', address: 'اليرموك - قطعة 2', mode: 'pickup', paymentMethod: 'knet', subtotal: 12, total: 12, items: [{ name: 'برجر', qty: 2, price: 6 }] } },
-        { rawOrder: { orderId: 'B-3099', createdAt: now - 2 * DAY, branchId: 'abu', customerName: 'ريم', customerPhone: '95550000', deliveryZoneName: 'أبو الحصانية', mode: 'delivery', paymentMethod: 'online', subtotal: 4, deliveryFee: 1.5, total: 5.5, items: [{ name: 'كعك', qty: 16, price: 0.25 }] } },
-        { rawOrder: { orderId: 'B-3090', status: 'cancelled', cancelledByName: 'الإدارة', cancelledAt: now - 3 * DAY, createdAt: now - 3 * DAY, branchId: 'hawalli', customerName: 'ملغي', mode: 'delivery', total: 9 } }
+      const oo = mockOnline ||= [
+        { orderId: 'W13101', status: 'accepted', createdAt: now - 1 * H, branchId: 'hawalli', customerName: 'منيرة الرشيدي', phone: '97771111', areaName: 'حولي', address: 'ق 3 ش 12 م 7', mode: 'delivery', deliveryTiming: 'asap', paymentMethod: 'knet', subtotal: 7.5, deliveryFee: 1, total: 8.5, catalogType: 'bakery',
+          items: [{ id: 'prd1', name: 'كرواسون زبدة', nameEn: 'Butter croissant', quantity: 10, unitPrice: 0.45, total: 4.5 }, { id: 'prd3', name: 'كيكة الشوكولاتة', nameEn: 'Chocolate cake', quantity: 1, unitPrice: 3, total: 3, note: 'بدون سكر' }] },
+        { orderId: 'R10220', status: 'accepted', createdAt: now - 5 * H, branchId: 'yarmouk', customerName: 'Fahad', phone: '96660000', mode: 'pickup', paymentMethod: 'applepay', subtotal: 12, deliveryFee: 0, total: 12, catalogType: 'restaurant', items: [{ id: 'r1', name: 'برجر', nameEn: 'Burger', quantity: 2, unitPrice: 6, total: 12 }] },
+        { orderId: 'W13099', status: 'accepted', createdAt: now - 2 * DAY, branchId: 'abu', customerName: 'ريم', phone: '95550000', areaName: 'أبو الحصانية', address: 'ق 1', mode: 'delivery', paymentMethod: 'cash', subtotal: 4, deliveryFee: 1.5, total: 5.5, items: [{ id: 'k1', name: 'كعك', nameEn: 'Kaak', quantity: 16, unitPrice: 0.25, total: 4 }] },
+        { orderId: 'W13090', status: 'cancelled', cancelledByName: 'الإدارة', cancelledAt: now - 3 * DAY, createdAt: now - 3 * DAY, branchId: 'hawalli', customerName: 'ملغي', mode: 'delivery', paymentMethod: 'knet', total: 9 }
       ];
+      if (path === '/accounting/online-orders' && !body) return oo.map(o => ({ rawOrder: JSON.parse(JSON.stringify(o)) }));
+      if (path === '/accounting/online-orders/edit' && body) {
+        const o = oo.find(x => x.orderId === body.orderId);
+        if (!o) throw Object.assign(new Error('الطلب غير موجود'), { status: 404 });
+        if (o.status === 'cancelled') throw Object.assign(new Error('لا يمكن تعديل طلب ملغي'), { status: 409 });
+        const r3 = n => Math.round(Number(n || 0) * 1000) / 1000, changes = {};
+        Object.entries(body.changes || {}).forEach(([k, v]) => { if (String(o[k] ?? '') !== String(v)) changes[k] = [o[k] ?? null, v]; });
+        if (changes.deliveryFee) changes.total = [o.total, r3(o.total - r3(o.deliveryFee) + Number(body.changes.deliveryFee))];
+        if (!Object.keys(changes).length && !body.note) return { ok: true, unchanged: true, order: o };
+        Object.entries(changes).forEach(([k, [, v]]) => { o[k] = k === 'deliveryFee' ? r3(v) : v; });
+        const at = new Date().toISOString();
+        o.edits = [...(o.edits || []), { at, by: { id: 'users_mock', name: body.editorName || '', role: 'manager' }, note: body.note || '', changes }];
+        o.editedAt = o.updatedAt = at;
+        return { ok: true, orderId: o.orderId, order: JSON.parse(JSON.stringify(o)) };
+      }
+      throw Object.assign(new Error('not found'), { status: 404 });
     },
     _data: data
   };

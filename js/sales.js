@@ -116,6 +116,7 @@ function oPay(o) {
   if (['cash', 'كاش'].includes(raw)) return t('o.cash');
   if (['online', 'أونلاين', 'اونلاين'].includes(raw)) return t('o.online');
   if (['knet', 'k-net', 'كي-نت', 'كي نت'].includes(raw)) return t('o.knet');
+  if (['applepay', 'apple pay', 'apple-pay'].includes(raw)) return t('o.applepay');
   return (o && (o.paymentMethodName || o.paymentMethod || o.paymentMethodId)) || '-';
 }
 const oFee = o => (oCancelled(o) ? 0 : Number(o.deliveryFee ?? o.deliveryPrice ?? o.deliveryCharge ?? 0) || 0);
@@ -167,8 +168,10 @@ async function excelOut(rows, file) {
 }
 
 /* ---------- printed invoice (same content as the old page's invoice) ---------- */
-function printInvoice(o) { printHtml(invoiceDoc(o)); }
-function pdfInvoice(o) { savePdfHtml(invoiceDoc(o), `${t('o.invoice')} ${oNum(o)}`); }
+// An online order (also as the reports page lists it) prints with the platform's one invoice design
+const onlineOf = o => (o && (o.online || o.source === 'platform') && OO.rows[String(o.orderId)]) || null;
+function printInvoice(o) { const on = onlineOf(o); if (on) return printOnlineInvoice(on, false); printHtml(invoiceDoc(o)); }
+function pdfInvoice(o) { const on = onlineOf(o); if (on) return printOnlineInvoice(on, true); savePdfHtml(invoiceDoc(o), `${t('o.invoice')} ${oNum(o)}`); }
 function invoiceDoc(o) {
   const items = oItems(o), num = [oNum(o), oCancelText(o)].filter(Boolean).join(' — ');
   const dir = S.lang === 'ar' ? 'rtl' : 'ltr';
@@ -670,6 +673,36 @@ async function refreshOnline() {
 }
 const ooCatalog = o => (o && o.catalogType === 'restaurant' ? 'restaurant' : /^R/i.test(String(oNum(o))) ? 'restaurant' : 'bakery');
 const OO_PATHS = ['branches', 'deliveryZones', 'orderTypes', 'paymentMethods', 'customers'];
+/* Online invoice = the one design on the platform server (/invoice/online-invoice.js|css), the same file
+   the store and the order-tracking screen load, so an invoice prints the same from every place. */
+let ooInvLoad = null, ooImages = null;
+function loadOnlineInvoice() {
+  const base = LIVE.apiBase;
+  return (ooInvLoad ||= Promise.all([
+    fetch(`${base}/invoice/online-invoice.css`, { cache: 'no-cache' }).then(r => { if (!r.ok) throw new Error('css'); return r.text(); }),
+    window.OnlineInvoice ? null : new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = `${base}/invoice/online-invoice.js?v=${Math.floor(Date.now() / 300000)}`; sc.onload = res; sc.onerror = () => { sc.remove(); rej(new Error('js')); }; document.head.appendChild(sc); })
+  ]).then(([css]) => css).catch(e => { ooInvLoad = null; throw e; }));
+}
+// Product photos on the invoice, from the public catalog (as the tracker does); none if it fails
+function ooProductImages() {
+  return (ooImages ||= LIVE.platform('/catalog').then(c => new Map((Array.isArray(c && c.products) ? c.products : []).map(p => [String(p.id), String(p.image || (Array.isArray(p.images) ? p.images[0] : '') || '')]).filter(([, img]) => /^https:\/\//.test(img))))
+    .catch(() => { ooImages = null; return new Map(); }));
+}
+async function onlineInvoiceDoc(o) {
+  const [css, imgs] = await Promise.all([loadOnlineInvoice(), ooProductImages()]);
+  const markup = window.OnlineInvoice.html(o, { productImage: id => imgs.get(String(id)) || '' });
+  // Load the logo and photos here first, so the print frame has them ready
+  const tmp = document.createElement('div');
+  tmp.style.cssText = 'position:fixed;left:-10000px;top:0;width:794px'; tmp.innerHTML = markup; document.body.appendChild(tmp);
+  try { await window.OnlineInvoice.imagesReady(tmp); } finally { tmp.remove(); }
+  return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>invoice-${esc(o.orderId)}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Kufi+Arabic:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    <style>${css}\nhtml,body{margin:0;background:#fff;font-family:'Noto Kufi Arabic',sans-serif}</style></head><body>${markup}</body></html>`;
+}
+async function printOnlineInvoice(o, asPdf) {
+  try { const doc = await onlineInvoiceDoc(o); asPdf ? savePdfHtml(doc, `invoice-${o.orderId}`) : printHtml(doc); }
+  catch (e) { toast(t('oo.invoiceFail'), { tone: 'danger', ic: 'alert' }); }
+}
 
 PAGES['online-orders'] = view => {
   const st = (S.oo ||= { q: '', from: '', to: '', branch: 'all', catalog: 'all', type: 'all', per: 10, page: 1, sel: new Set() });
@@ -704,6 +737,8 @@ PAGES['online-orders'] = view => {
     && (!st.q || oText(o).includes(normQ(st.q)));
   const filteredList = () => all().filter(x => matches(x.o));
   const chosen = () => { const f = filteredList(); return st.sel.size ? f.filter(x => st.sel.has(x.id)) : f; };
+  const ooLastEdit = o => (Array.isArray(o.edits) && o.edits.length ? o.edits[o.edits.length - 1] : null);
+  const ooEditTitle = o => { const e = ooLastEdit(o) || {}; return [`${t('oo.editedBy')} ${(e.by && e.by.name) || t('o.unknown')}`, e.at ? fmtDateTime(new Date(e.at).getTime()) : '', e.note || ''].filter(Boolean).join(' — '); };
   const catBadge = o => `<span class="badge tone-${ooCatalog(o) === 'restaurant' ? 'accent' : 'info'}">${t('oo.cat.' + ooCatalog(o))}</span>`;
 
   function draw() {
@@ -729,7 +764,7 @@ PAGES['online-orders'] = view => {
       const o = x.o, c = oCancelled(o);
       return `<tr data-id="${esc(x.id)}" class="${first ? 'row-in' : ''}${c ? ' is-cancelled' : ''}" style="--r:${i}">
         <td class="sel-col"><input type="checkbox" data-sel ${st.sel.has(x.id) ? 'checked' : ''} aria-label="${esc(oNum(o))}"></td>
-        <td data-label="${t('o.number')}"><span class="cell-2"><b class="mono">#${esc(oNum(o))}</b>${c ? `<small class="cancel-note">${esc(oCancelText(o))}</small>` : ''}</span></td>
+        <td data-label="${t('o.number')}"><span class="cell-2"><b class="mono">#${esc(oNum(o))}</b>${c ? `<small class="cancel-note">${esc(oCancelText(o))}</small>` : ''}${ooLastEdit(o) ? `<small class="badge tone-warning" title="${esc(ooEditTitle(o))}">${icon('pencil')}${t('oo.edited')}</small>` : ''}</span></td>
         <td data-label="${t('o.customer')}">${esc(oCustName(o))}</td>
         <td data-label="${t('o.zone')}">${esc(oZone(o))}</td>
         <td data-label="${t('c.phone')}"><span class="mono">${esc(oPhone(o))}</span></td>
@@ -742,6 +777,7 @@ PAGES['online-orders'] = view => {
         <td data-label="${t('o.grand')}" class="end"><b class="num">${fmtMoney(oTotal(o))}</b></td>
         <td data-label="${t('o.payment')}">${esc(oPay(o))}</td>
         <td class="act-col"><div class="row-acts">${rowMenuBtn()}
+          <button class="btn-icon sm" data-oo="edit" aria-label="${t('edit')}" ${c ? 'disabled' : ''}>${icon('pencil')}</button>
           <button class="btn-icon sm" data-oo="print1" aria-label="${t('print')}">${icon('printer')}</button>
           <button class="btn-icon sm" data-oo="pdf" aria-label="${t('o.pdf')}">${icon('download')}</button>
         </div></td></tr>`;
@@ -781,9 +817,103 @@ PAGES['online-orders'] = view => {
     if (a === 'print') return printRows();
     if (a === 'refresh') { b.classList.add('loading'); await refreshOnline(); b.classList.remove('loading'); toast(t('oo.refreshed')); return; }
     const id = b.closest('tr') && b.closest('tr').dataset.id, o = id && OO.rows[id];
-    if (o && a === 'print1') printInvoice(o);
-    if (o && a === 'pdf') pdfInvoice(o);
+    if (o && a === 'edit') return openEdit(id);
+    if (o && a === 'print1') printOnlineInvoice(o, false);
+    if (o && a === 'pdf') printOnlineInvoice(o, true);
   });
+
+  /* ---------- edit an online invoice ----------
+     Saved on the platform server (POST /accounting/online-orders/edit): the order itself changes, so the
+     store, the tracking screen, the customer's account and every printed invoice show it. The server keeps
+     who changed what in order.edits; the total moves with the delivery fee. */
+  let saving = false;
+  const OO_FIELD = { customerName: 'o.customer', phone: 'c.phone', areaName: 'o.zone', address: 'o.address', mode: 'o.type', branchId: 'o.branch', paymentMethod: 'o.payment', deliveryFee: 'o.fee', total: 'o.grand' };
+  const ooFieldVal = (k, v) => (v == null || v === '' ? '-' : k === 'mode' ? oType({ mode: v }) : k === 'branchId' ? oBranch({ branchId: v }) : k === 'paymentMethod' ? oPay({ paymentMethod: v })
+    : k === 'deliveryFee' || k === 'total' ? fmtMoney(Number(v)) : esc(v));
+  function openEdit(id) {
+    const o = OO.rows[id];
+    if (!o) return;
+    if (oCancelled(o)) { toast(oCancelText(o), { tone: 'danger', ic: 'alert' }); return; }
+    const val = v => (v === '-' ? '' : v || '');
+    const mode = String(o.mode || o.orderType || '').toLowerCase() === 'pickup' ? 'pickup' : 'delivery';
+    const area = val(o.areaName || o.deliveryZoneName || o.area || '');
+    const areas = [...new Set([area, ...CASHIER_AREAS].filter(Boolean))];
+    const payNow = String(o.paymentMethod || 'knet').toLowerCase();
+    const pays = [['knet', t('o.knet')], ['applepay', t('o.applepay')], ['cash', t('o.cash')]];
+    if (!pays.some(p => p[0] === payNow)) pays.push([payNow, oPay(o)]);
+    const branchIds = [...new Set([String(o.branchId || ''), ...Object.keys(PLATFORM_BRANCH)].filter(Boolean))];
+    const fee0 = Number(o.deliveryFee || 0) || 0, total0 = Number(o.total || 0) || 0;
+    const edits = Array.isArray(o.edits) ? o.edits.slice().reverse() : [];
+    const dr = freshDrawer(true);
+    dr.innerHTML = `
+      <header class="dr-head"><span class="ph-ic sm">${icon('pencil')}</span><div><h2 id="drawerTitle">${t('o.editTitle')} #${esc(oNum(o))}</h2><p>${esc(oBranch(o))} · ${fmtDateTime(oTime(o))}</p></div>
+        <button class="btn-icon" data-close aria-label="${t('close')}">${icon('x')}</button></header>
+      <form class="dr-body it-form" id="ooForm" novalidate>
+        <p class="note-box">${icon('info')}<span>${t('oo.editHint')}</span></p>
+        <section class="ed-sec"><h3>${t('o.custInfo')}</h3>
+          <div class="form-grid">
+            <div class="field"><label for="ooName">${t('o.customer')}</label><input id="ooName" value="${esc(val(o.customerName))}" autocomplete="off"></div>
+            <div class="field"><label for="ooPhone">${t('c.phone')}</label><input id="ooPhone" dir="ltr" inputmode="tel" value="${esc(val(o.phone || o.customerPhone))}" autocomplete="off"><small class="err"></small></div>
+            <div class="field"><label for="ooArea">${t('o.zone')}</label><div class="select"><select id="ooArea"><option value="">-</option>${areas.map(a => `<option value="${esc(a)}" ${a === area ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
+            <div class="field"><label for="ooAddr">${t('o.address')}</label><input id="ooAddr" value="${esc(o.address || '')}" autocomplete="off"></div>
+          </div>
+        </section>
+        <section class="ed-sec"><h3>${t('oo.orderInfo')}</h3>
+          <div class="form-grid">
+            <div class="field"><label for="ooMode">${t('o.type')}</label><div class="select"><select id="ooMode">${['delivery', 'pickup'].map(k => `<option value="${k}" ${mode === k ? 'selected' : ''}>${t('o.' + k)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
+            <div class="field"><label for="ooBr">${t('o.branch')}</label><div class="select"><select id="ooBr">${branchIds.map(b => `<option value="${esc(b)}" ${String(o.branchId || '') === b ? 'selected' : ''}>${esc(oBranch({ branchId: b }))}</option>`).join('')}</select>${icon('chevDown')}</div></div>
+            <div class="field"><label for="ooPay">${t('o.payment')}</label><div class="select"><select id="ooPay">${pays.map(([k, l]) => `<option value="${esc(k)}" ${payNow === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
+            <div class="field"><label for="ooFee">${t('o.fee')}</label><input id="ooFee" type="number" step="0.001" min="0" dir="ltr" value="${fee0.toFixed(3)}"><small class="err"></small></div>
+          </div>
+          <div class="field"><label for="ooNote">${t('oo.editNote')}</label><textarea id="ooNote" rows="2" placeholder="${t('oo.editNotePh')}"></textarea></div>
+          <div class="ed-totals" id="ooTot"></div>
+          <small class="err" id="ooErr"></small>
+        </section>
+        ${edits.length ? `<section class="ed-sec"><h3>${t('oo.history')} <em class="muted">(${edits.length})</em></h3><div class="oo-hist">${edits.map(e => `
+          <div class="oo-h"><div class="oo-h-top"><b>${esc((e.by && e.by.name) || t('o.unknown'))}</b><small class="muted">${e.at ? fmtDateTime(new Date(e.at).getTime()) : ''}</small></div>
+            ${Object.entries(e.changes || {}).map(([k, [from, to]]) => `<div class="oo-h-row"><span>${t(OO_FIELD[k] || k)}</span><s>${ooFieldVal(k, from)}</s><b>${ooFieldVal(k, to)}</b></div>`).join('')}
+            ${e.note ? `<p class="oo-h-note">${esc(e.note)}</p>` : ''}</div>`).join('')}</div></section>` : ''}
+      </form>
+      <footer class="dr-foot"><span class="tb-spacer"></span>
+        <button class="btn btn-ghost" data-close>${t('cancel')}</button><button class="btn btn-primary" id="ooSave">${icon('check')}<span>${t('save')}</span></button></footer>`;
+    openLayer('#drawer');
+
+    const r3 = n => Math.round(Number(n || 0) * 1000) / 1000;
+    const fee = () => Math.max(Number(toLatin($('#ooFee', dr).value)) || 0, 0);
+    const total = () => r3(total0 - r3(fee0) + fee());
+    const paint = () => { $('#ooTot', dr).innerHTML = `<div><span>${t('o.net')}</span><b>${fmtMoney(r3(total0 - fee0))}</b></div><div><span>${t('o.fee')}</span><b>${fmtMoney(fee())}</b></div><div class="grand"><span>${t('o.grand')}</span><b>${fmtMoney(total())}</b></div>`; };
+    paint();
+    $('#ooFee', dr).addEventListener('input', paint);
+    $('#ooMode', dr).addEventListener('change', e => { if (e.target.value === 'pickup') { $('#ooFee', dr).value = (0).toFixed(3); paint(); } });
+    const fieldErr = (sel, msg) => { const f = $(sel, dr).closest('.field'); f.classList.toggle('invalid', !!msg); $('.err', f).textContent = msg || ''; if (msg) $(sel, dr).focus(); return !!msg; };
+
+    const save = async e => {
+      e && e.preventDefault();
+      if (saving) return;
+      $('#ooErr', dr).textContent = '';
+      const actor = me();
+      if (!actor || !actor.name || actor.name === '-') { $('#ooErr', dr).textContent = t('o.needLogin'); return; }
+      const phone = toLatin($('#ooPhone', dr).value).replace(/\D/g, '');
+      if (fieldErr('#ooPhone', phone && !/^\d{8,15}$/.test(phone) ? t('oo.badPhone') : '')) return;
+      const feeRaw = Number(toLatin($('#ooFee', dr).value));
+      if (fieldErr('#ooFee', !Number.isFinite(feeRaw) || feeRaw < 0 ? t('oo.badFee') : '')) return;
+      const changes = {
+        customerName: $('#ooName', dr).value.trim(), phone, areaName: $('#ooArea', dr).value, address: $('#ooAddr', dr).value.trim(),
+        mode: $('#ooMode', dr).value, branchId: $('#ooBr', dr).value, paymentMethod: $('#ooPay', dr).value, deliveryFee: r3(feeRaw)
+      };
+      const btn = $('#ooSave', dr); saving = true; btn.classList.add('loading');
+      try {
+        const res = await LIVE.platform('/accounting/online-orders/edit', { orderId: o.orderId || id, editorName: actor.name, note: $('#ooNote', dr).value.trim(), changes });
+        if (res && res.order) OO.rows[id] = res.order;
+        OO.subs.forEach(fn => fn());
+        toast(t(res && res.unchanged ? 'oo.noChange' : 'saved')); closeLayers();
+      } catch (ex) {
+        $('#ooErr', dr).textContent = ex.status === 403 ? t('oo.editDenied') : ex.status === 409 ? t('o.cantEditCancelled') : ex.detail || t('pm.saveFailed');
+      } finally { saving = false; btn.classList.remove('loading'); }
+    };
+    $('#ooForm', dr).addEventListener('submit', save);
+    $('#ooSave', dr).addEventListener('click', save);
+  }
 
   OO.subs.add(draw);
   if (!OO.loaded) refreshOnline(); else draw();
@@ -801,7 +931,7 @@ PAGES['online-orders'] = view => {
   } });
   const drillSub = () => closeDrill.refresh();
   OO.subs.add(drillSub);
-  return () => { unsub(); closeDrill(); OO.subs.delete(drillSub); OO.subs.delete(draw); clearInterval(OO.timer); OO.timer = 0; };
+  return () => { unsub(); closeDrill(); OO.subs.delete(drillSub); OO.subs.delete(draw); clearInterval(OO.timer); OO.timer = 0; freshDrawer(false); };
 };
 
 /* =====================================================================

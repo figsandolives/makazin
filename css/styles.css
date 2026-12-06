@@ -2165,3 +2165,12 @@ section.kd-chips .kd-chip b { font-size: 1.3rem; }
 .note-meta { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; color: var(--text-3); font-size: .8rem; }
 .note-meta .ic { width: 14px; height: 14px; }
 .cf-btns.one { grid-template-columns: 1fr; }
+
+/* Online invoice edit history (فواتير الأونلاين ← تعديل) */
+.oo-hist{display:grid;gap:8px}
+.oo-h{border:1px solid var(--border);border-radius:10px;padding:8px 10px;display:grid;gap:4px}
+.oo-h-top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.oo-h-row{display:grid;grid-template-columns:minmax(90px,auto) 1fr 1fr;gap:8px;font-size:12.5px;align-items:baseline}
+.oo-h-row span{color:var(--text-2, #64748b)}
+.oo-h-row s{color:var(--danger);opacity:.8}
+.oo-h-note{margin:2px 0 0;font-size:12.5px;color:var(--text-2, #64748b)}
