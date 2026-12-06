@@ -225,7 +225,7 @@ const LIVE = (() => {
   /* Platform API (online orders) with the same employee session */
   /* A saved session the server no longer accepts (401) asks for the code again — the same
      screen the data uses — then retries once. 403 = signed in, but this role is refused. */
-  /* body = POST it as JSON (e.g. editing an online order) */
+  /* body = POST it as JSON (e.g. editing an online order); a refused POST asks for the code once */
   live.platform = async (path, body) => {
     if (MOCK) return MOCK.platform(path, body);
     const client = (connect(), FigsRTDB.client());
@@ -234,7 +234,9 @@ const LIVE = (() => {
       const res = await fetch(`${apiBase}${path}`, { method: body ? 'POST' : 'GET', headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...(token ? { Authorization: `Bearer ${token}` } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
       if (res.ok) return data;
-      if (res.status === 401 && attempt === 0) {
+      /* An edit refused (403) may come from an older session or one signed in as another
+         account: sign in again once with the code, then retry */
+      if ((res.status === 401 || (res.status === 403 && body)) && attempt === 0) {
         if (token) { client.refused.add(token); client.setToken(''); }
         await client.login();
         continue;
