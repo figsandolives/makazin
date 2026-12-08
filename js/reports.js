@@ -85,7 +85,8 @@ function rpOnlineAll() {
       const pid = (products[it.productId] && it.productId) || byName.get(rpNameKey(it.name)) || byName.get(rpNameKey(it.nameEn));
       return { ...it, productId: pid || `online:${it.id || rpNameKey(it.name)}`, productName: it.name, productNameEn: it.nameEn, price: it.unitPrice ?? it.price };
     });
-    const x = { ...o, items, branchId: ooCatalog(o) === 'restaurant' ? restaurant : bakery, pickupBranchId: o.branchId || '', cashierId: 'online', cashierName: t('online-orders'), online: true };
+    // What the customer paid: free delivery → no fee; a 10% discount comes off the products (ooNet + ooFee = total)
+    const x = { ...o, items, deliveryFee: ooFreeDelivery(o) ? 0 : o.deliveryFee, subtotal: ooR3((Number(o.subtotal) || 0) - ooDiscRaw(o)), branchId: ooCatalog(o) === 'restaurant' ? restaurant : bakery, pickupBranchId: o.branchId || '', cashierId: 'online', cashierName: t('online-orders'), online: true };
     return { id: `online:${o.orderId}`, o: x, ts: oTime(x) };
   });
   rpOnlineMemo = { rows: OO.rows, products, branches, lang: S.lang, list };

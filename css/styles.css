@@ -1108,6 +1108,9 @@ input[type="date"] { direction: ltr; text-align: start; }
 .cell-2 { display: flex; flex-direction: column; line-height: 1.35; min-width: 0; }
 .cell-2 small { font-size: .74rem; color: var(--text-3); font-weight: 400; }
 .cell-2 small.neg { color: var(--danger); }
+.oo-money { align-items: flex-end; }
+.oo-money .oo-sub { white-space: nowrap; }
+.oo-money .oo-sub s { opacity: .8; }
 .lc { display: grid; gap: 2px; font-size: .8rem; min-width: 210px; max-width: 280px; }
 .lc > span { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .lc-v { white-space: nowrap; }

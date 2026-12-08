@@ -672,6 +672,20 @@ async function refreshOnline() {
   OO.subs.forEach(fn => fn());
 }
 const ooCatalog = o => (o && o.catalogType === 'restaurant' ? 'restaurant' : /^R/i.test(String(oNum(o))) ? 'restaurant' : 'bakery');
+/* Store offers on an online order. The platform keeps the area's delivery fee in deliveryFee and the offer
+   in order.coupon: free delivery = coupon.freeDelivery (discount = the fee, total = subtotal), so the
+   customer paid no delivery; a cart/coupon discount (10%) comes off the products (subtotal is before it).
+   White Friday = items sold through a «buy & get» offer (item.offer). */
+const ooR3 = n => Math.round(Number(n || 0) * 1000) / 1000;
+const ooFreeDelivery = o => !!(o && o.coupon && (o.coupon.freeDelivery || o.coupon.type === 'delivery'));
+const ooDiscRaw = o => (!o || ooFreeDelivery(o) ? 0 : Number(o.discount ?? (o.coupon && o.coupon.discount) ?? 0) || 0);
+const ooWhiteFriday = o => (Array.isArray(o && o.items) ? o.items : Object.values((o && o.items) || {})).some(it => it && it.offer);
+const ooPromos = o => [ooFreeDelivery(o) && 'free', ooDiscRaw(o) > 0 && 'disc', ooWhiteFriday(o) && 'wf'].filter(Boolean);
+const ooFee = o => (oCancelled(o) || ooFreeDelivery(o) ? 0 : oFee(o));
+const ooDisc = o => (oCancelled(o) ? 0 : ooDiscRaw(o));
+// Products after the discount: ooNet + ooFee = total
+const ooNet = o => (oCancelled(o) ? 0 : Math.max(ooR3((Number(o.subtotal ?? oSub(o)) || 0) - ooDiscRaw(o)), 0));
+const ooDiscPct = o => (o && o.coupon && o.coupon.type === 'percent' && Number(o.coupon.amount)) || 10;
 const OO_PATHS = ['branches', 'deliveryZones', 'orderTypes', 'paymentMethods', 'customers'];
 /* Online invoice = the one design on the platform server (/invoice/online-invoice.js|css), the same file
    the store and the order-tracking screen load, so an invoice prints the same from every place. */
@@ -705,7 +719,8 @@ async function printOnlineInvoice(o, asPdf) {
 }
 
 PAGES['online-orders'] = view => {
-  const st = (S.oo ||= { q: '', from: '', to: '', branch: 'all', catalog: 'all', type: 'all', per: 10, page: 1, sel: new Set() });
+  const st = (S.oo ||= { q: '', from: '', to: '', branch: 'all', catalog: 'all', type: 'all', promo: 'all', per: 10, page: 1, sel: new Set() });
+  st.promo ||= 'all';
   let first = true, pageIds = [];
   view.innerHTML = `
     ${pageHeader('online-orders', `<button class="btn btn-ghost" data-oo="refresh">${icon('refresh')}<span>${t('oo.refresh')}</span></button>
@@ -720,11 +735,12 @@ PAGES['online-orders'] = view => {
         <div class="select tb-select"><select id="ooBranch" aria-label="${t('c.branch')}"></select>${icon('chevDown')}</div>
         <div class="select tb-select"><select id="ooCat" aria-label="${t('oo.catalog')}">${['all', 'bakery', 'restaurant'].map(k => `<option value="${k}" ${st.catalog === k ? 'selected' : ''}>${t('oo.cat.' + k)}</option>`).join('')}</select>${icon('chevDown')}</div>
         <div class="select tb-select"><select id="ooType" aria-label="${t('o.type')}">${[['all', 'o.allTypes'], ['delivery', 'o.delivery'], ['pickup', 'o.pickup']].map(([k, l]) => `<option value="${k}" ${st.type === k ? 'selected' : ''}>${t(l)}</option>`).join('')}</select>${icon('chevDown')}</div>
+        <div class="select tb-select"><select id="ooPromo" aria-label="${t('oo.promo')}">${['all', 'free', 'disc', 'wf'].map(k => `<option value="${k}" ${st.promo === k ? 'selected' : ''}>${t('oo.promo.' + k)}</option>`).join('')}</select>${icon('chevDown')}</div>
         ${perHtml(st)}
       </div>
       <div id="ooErr"></div>
       <div class="table-wrap"><table class="dt it-table o-table">
-        <thead><tr><th class="sel-col"><input type="checkbox" id="sAll" aria-label="${t('it.selectAll')}"></th><th>${t('o.number')}</th><th>${t('o.customer')}</th><th>${t('o.zone')}</th><th>${t('c.phone')}</th><th>${t('c.date')}</th><th>${t('o.branch')}</th><th>${t('oo.catalog')}</th><th>${t('o.type')}</th><th class="end">${t('o.net')}</th><th class="end">${t('o.fee')}</th><th class="end">${t('o.grand')}</th><th>${t('o.payment')}</th><th class="act-col"></th></tr></thead>
+        <thead><tr><th class="sel-col"><input type="checkbox" id="sAll" aria-label="${t('it.selectAll')}"></th><th>${t('o.number')}</th><th>${t('o.customer')}</th><th>${t('o.zone')}</th><th>${t('c.phone')}</th><th>${t('c.date')}</th><th>${t('oo.catalog')}</th><th>${t('o.type')}</th><th class="end">${t('o.net')}</th><th class="end">${t('o.fee')}</th><th class="end">${t('o.grand')}</th><th>${t('o.payment')}</th><th class="act-col"></th></tr></thead>
         <tbody id="ooBody"></tbody></table></div>
       <footer class="pager" id="ooPager"></footer>
     </section>`;
@@ -733,6 +749,7 @@ PAGES['online-orders'] = view => {
   const matches = o => (st.branch === 'all' || String(o.branchId || '') === st.branch)
     && (st.catalog === 'all' || ooCatalog(o) === st.catalog)
     && (st.type === 'all' || String(o.mode || o.orderType || '').toLowerCase() === st.type)
+    && (st.promo === 'all' || ooPromos(o).includes(st.promo))
     && (!st.from || oTime(o) >= dayStart(st.from)) && (!st.to || oTime(o) <= dayEnd(st.to))
     && (!st.q || oText(o).includes(normQ(st.q)));
   const filteredList = () => all().filter(x => matches(x.o));
@@ -740,10 +757,12 @@ PAGES['online-orders'] = view => {
   const ooLastEdit = o => (Array.isArray(o.edits) && o.edits.length ? o.edits[o.edits.length - 1] : null);
   const ooEditTitle = o => { const e = ooLastEdit(o) || {}; return [`${t('oo.editedBy')} ${(e.by && e.by.name) || t('o.unknown')}`, e.at ? fmtDateTime(new Date(e.at).getTime()) : '', e.note || ''].filter(Boolean).join(' — '); };
   const catBadge = o => `<span class="badge tone-${ooCatalog(o) === 'restaurant' ? 'accent' : 'info'}">${t('oo.cat.' + ooCatalog(o))}</span>`;
+  const promoText = (o, k) => (k === 'disc' ? t('oo.promoDisc').replace('{n}', ooDiscPct(o)) : t('oo.promo.' + k));
+  const promoBadges = o => ooPromos(o).map(k => `<small class="badge tone-${k === 'free' ? 'success' : k === 'disc' ? 'warning' : 'accent'}">${esc(promoText(o, k))}</small>`).join('');
 
   function draw() {
     const body = $('#ooBody', view); if (!body) return;
-    if (!OO.loaded || !LIVE.loaded(OO_PATHS)) { setHtml(body, skeletonRows(6, 14)); $('#ooK', view).innerHTML = skeletonKpis(); return; }
+    if (!OO.loaded || !LIVE.loaded(OO_PATHS)) { setHtml(body, skeletonRows(6, 13)); $('#ooK', view).innerHTML = skeletonKpis(); return; }
     setHtml($('#ooErr', view), OO.error ? `<p class="note-box warn-box">${icon('alert')}<span>${t(OO.error === 'role' ? 'oo.roleDenied' : OO.error === 'denied' ? 'oo.denied' : 'oo.offline')}</span></p>` : '');
     const rows = all();
     [...st.sel].forEach(id => { if (!OO.rows[id]) st.sel.delete(id); });
@@ -751,7 +770,7 @@ PAGES['online-orders'] = view => {
     setKpis($('#ooK', view), [
       kpiCard({ label: t('o.kCount'), value: live.length, ic: 'bag', tone: 'c1' }),
       kpiCard({ label: t('oo.kDelivery'), value: live.filter(x => String(x.o.mode || x.o.orderType || '').toLowerCase() === 'delivery').length, ic: 'bike', tone: 'c3', drill: 'delivery' }),
-      kpiCard({ label: t('o.fee'), value: live.reduce((s, x) => s + oFee(x.o), 0), kind: 'money', ic: 'wallet', tone: 'c2', drill: 'fee' }),
+      kpiCard({ label: t('o.fee'), value: live.reduce((s, x) => s + ooFee(x.o), 0), kind: 'money', ic: 'wallet', tone: 'c2', drill: 'fee' }),
       kpiCard({ label: t('o.grand'), value: live.reduce((s, x) => s + oTotal(x.o), 0), kind: 'money', ic: 'chart', tone: 'c4', drill: 'grand' })
     ].join(''), first);
     const branchIds = [...new Set(rows.map(x => String(x.o.branchId || '')).filter(Boolean))];
@@ -759,21 +778,20 @@ PAGES['online-orders'] = view => {
     setHtml($('#ooPager', view), pagerHtml(st, list.length));
     const slice = list.slice((st.page - 1) * st.per, st.page * st.per);
     pageIds = slice.map(x => x.id);
-    const filtering = st.q || st.from || st.to || st.branch !== 'all' || st.catalog !== 'all' || st.type !== 'all';
+    const filtering = st.q || st.from || st.to || st.branch !== 'all' || st.catalog !== 'all' || st.type !== 'all' || st.promo !== 'all';
     setHtml(body, slice.length ? slice.map((x, i) => {
       const o = x.o, c = oCancelled(o);
       return `<tr data-id="${esc(x.id)}" class="${first ? 'row-in' : ''}${c ? ' is-cancelled' : ''}" style="--r:${i}">
         <td class="sel-col"><input type="checkbox" data-sel ${st.sel.has(x.id) ? 'checked' : ''} aria-label="${esc(oNum(o))}"></td>
-        <td data-label="${t('o.number')}"><span class="cell-2"><b class="mono">#${esc(oNum(o))}</b>${c ? `<small class="cancel-note">${esc(oCancelText(o))}</small>` : ''}${ooLastEdit(o) ? `<small class="badge tone-warning" title="${esc(ooEditTitle(o))}">${icon('pencil')}${t('oo.edited')}</small>` : ''}</span></td>
+        <td data-label="${t('o.number')}"><span class="cell-2"><b class="mono">#${esc(oNum(o))}</b>${c ? `<small class="cancel-note">${esc(oCancelText(o))}</small>` : ''}${ooLastEdit(o) ? `<small class="badge tone-warning" title="${esc(ooEditTitle(o))}">${icon('pencil')}${t('oo.edited')}</small>` : ''}${promoBadges(o)}</span></td>
         <td data-label="${t('o.customer')}">${esc(oCustName(o))}</td>
         <td data-label="${t('o.zone')}">${esc(oZone(o))}</td>
         <td data-label="${t('c.phone')}"><span class="mono">${esc(oPhone(o))}</span></td>
         <td data-label="${t('c.date')}"><span class="date">${fmtDateTime(oTime(o))}</span></td>
-        <td data-label="${t('o.branch')}">${esc(oBranch(o))}</td>
         <td data-label="${t('oo.catalog')}">${catBadge(o)}</td>
         <td data-label="${t('o.type')}">${esc(oType(o))}</td>
-        <td data-label="${t('o.net')}" class="end"><span class="num">${fmtMoney(oSub(o))}</span></td>
-        <td data-label="${t('o.fee')}" class="end"><span class="num">${fmtMoney(oFee(o))}</span></td>
+        <td data-label="${t('o.net')}" class="end">${ooDisc(o) > 0 ? `<span class="cell-2 oo-money"><span class="num">${fmtMoney(ooNet(o))}</span><small class="oo-sub" title="${esc(t('o.beforeDisc'))}: ${esc(moneyPlain(Number(o.subtotal || 0)))}">${esc(promoText(o, 'disc'))} -${fmtMoney(ooDisc(o))}</small></span>` : `<span class="num">${fmtMoney(ooNet(o))}</span>`}</td>
+        <td data-label="${t('o.fee')}" class="end">${ooFreeDelivery(o) && !c ? `<span class="cell-2 oo-money"><span class="num">${fmtMoney(0)}</span><small class="oo-sub"><s>${fmtMoney(oFee(o))}</s> ${t('oo.free')}</small></span>` : `<span class="num">${fmtMoney(ooFee(o))}</span>`}</td>
         <td data-label="${t('o.grand')}" class="end"><b class="num">${fmtMoney(oTotal(o))}</b></td>
         <td data-label="${t('o.payment')}">${esc(oPay(o))}</td>
         <td class="act-col"><div class="row-acts">${rowMenuBtn()}
@@ -781,7 +799,7 @@ PAGES['online-orders'] = view => {
           <button class="btn-icon sm" data-oo="print1" aria-label="${t('print')}">${icon('printer')}</button>
           <button class="btn-icon sm" data-oo="pdf" aria-label="${t('o.pdf')}">${icon('download')}</button>
         </div></td></tr>`;
-    }).join('') : `<tr class="empty"><td colspan="14"><div class="empty-state">${icon(filtering ? 'search' : 'bag')}<b>${t(filtering ? 'emptyTitle' : 'oo.none')}</b><small>${t(filtering ? 'emptySub' : 'oo.noneSub')}</small></div></td></tr>`);
+    }).join('') : `<tr class="empty"><td colspan="13"><div class="empty-state">${icon(filtering ? 'search' : 'bag')}<b>${t(filtering ? 'emptyTitle' : 'oo.none')}</b><small>${t(filtering ? 'emptySub' : 'oo.noneSub')}</small></div></td></tr>`);
     selectionBits(view, st, pageIds);
     first = false;
   }
@@ -790,23 +808,24 @@ PAGES['online-orders'] = view => {
   function exportRows() {
     const rows = chosen().map(({ o }) => ({
       [t('o.number')]: oNum(o), [t('o.status')]: oCancelled(o) ? t('o.cancelled') : t('o.active'), [t('o.cancelledByCol')]: o.cancelledByName || '', [t('o.cancelledAt')]: o.cancelledAt ? fmtDateTime(o.cancelledAt) : '',
-      [t('o.customer')]: oCustName(o), [t('o.zone')]: oZone(o), [t('c.phone')]: oPhone(o), [t('c.date')]: fmtDateTime(oTime(o)), [t('o.branch')]: oBranch(o), [t('oo.catalog')]: t('oo.cat.' + ooCatalog(o)),
-      [t('o.type')]: oType(o), [t('o.net')]: +oSub(o).toFixed(3), [t('o.fee')]: +oFee(o).toFixed(3), [t('o.grand')]: +oTotal(o).toFixed(3), [t('o.payment')]: oPay(o) }));
+      [t('o.customer')]: oCustName(o), [t('o.zone')]: oZone(o), [t('c.phone')]: oPhone(o), [t('c.date')]: fmtDateTime(oTime(o)), [t('oo.catalog')]: t('oo.cat.' + ooCatalog(o)),
+      [t('o.type')]: oType(o), [t('oo.promo')]: ooPromos(o).map(k => promoText(o, k)).join('، '), [t('o.beforeDisc')]: oCancelled(o) ? 0 : +(Number(o.subtotal ?? oSub(o)) || 0).toFixed(3), [t('o.discount')]: +ooDisc(o).toFixed(3),
+      [t('o.net')]: +ooNet(o).toFixed(3), [t('o.fee')]: +ooFee(o).toFixed(3), [t('o.grand')]: +oTotal(o).toFixed(3), [t('o.payment')]: oPay(o) }));
     excelOut(rows, 'online-orders-report.xlsx');
   }
   function printRows() {
     const list = chosen();
     if (!list.length) { toast(t('o.nothingToExport'), { tone: 'danger', ic: 'alert' }); return; }
-    const tot = list.reduce((a, { o }) => ({ net: a.net + oSub(o), fee: a.fee + oFee(o), all: a.all + oTotal(o) }), { net: 0, fee: 0, all: 0 });
-    printDoc(t('online-orders'), [[t('c.from'), st.from || '-'], [t('c.to'), st.to || '-'], [t('oo.catalog'), catLabel()]],
-      [t('o.number'), t('o.customer'), t('c.phone'), t('o.zone'), t('o.branch'), t('oo.catalog'), t('o.type'), t('o.net'), t('o.fee'), t('o.grand'), t('c.date')],
-      list.map(({ o }) => [oNum(o), oCustName(o), oPhone(o), oZone(o), oBranch(o), t('oo.cat.' + ooCatalog(o)), oType(o), moneyPlain(oSub(o)), moneyPlain(oFee(o)), moneyPlain(oTotal(o)), fmtDateTime(oTime(o))]),
+    const tot = list.reduce((a, { o }) => ({ net: a.net + ooNet(o), fee: a.fee + ooFee(o), all: a.all + oTotal(o) }), { net: 0, fee: 0, all: 0 });
+    printDoc(t('online-orders'), [[t('c.from'), st.from || '-'], [t('c.to'), st.to || '-'], [t('oo.catalog'), catLabel()], [t('oo.promo'), t('oo.promo.' + st.promo)]],
+      [t('o.number'), t('o.customer'), t('c.phone'), t('o.zone'), t('oo.catalog'), t('o.type'), t('o.net'), t('o.fee'), t('o.grand'), t('c.date')],
+      list.map(({ o }) => [ooPromos(o).length ? `${oNum(o)} (${ooPromos(o).map(k => promoText(o, k)).join('، ')})` : oNum(o), oCustName(o), oPhone(o), oZone(o), t('oo.cat.' + ooCatalog(o)), oType(o), moneyPlain(ooNet(o)), moneyPlain(ooFee(o)), moneyPlain(oTotal(o)), fmtDateTime(oTime(o))]),
       [[t('o.net'), moneyPlain(tot.net)], [t('o.fee'), moneyPlain(tot.fee)], [t('o.grand'), moneyPlain(tot.all)]]);
   }
 
   let deb;
   $('#ooQ', view).addEventListener('input', e => { clearTimeout(deb); deb = setTimeout(() => { st.q = e.target.value.trim(); st.page = 1; draw(); }, 150); });
-  [['#ooFrom', 'from'], ['#ooTo', 'to'], ['#ooBranch', 'branch'], ['#ooCat', 'catalog'], ['#ooType', 'type']].forEach(([sel, k]) => $(sel, view).addEventListener('change', e => { st[k] = e.target.value; st.page = 1; draw(); }));
+  [['#ooFrom', 'from'], ['#ooTo', 'to'], ['#ooBranch', 'branch'], ['#ooCat', 'catalog'], ['#ooType', 'type'], ['#ooPromo', 'promo']].forEach(([sel, k]) => $(sel, view).addEventListener('change', e => { st[k] = e.target.value; st.page = 1; draw(); }));
   $('[data-per]', view).addEventListener('change', e => { st.per = +e.target.value; st.page = 1; draw(); });
   bindSelection(view, st, () => pageIds, () => selectionBits(view, st, pageIds));
   view.addEventListener('click', async e => {
@@ -924,7 +943,7 @@ PAGES['online-orders'] = view => {
     const live = filteredList().filter(x => !oCancelled(x.o)).map(x => x.o), sub = t('kd.filtered');
     if (kind === 'delivery') return { ...kdOrders({ title: t('oo.kDelivery'), sub, ic: 'bike', file: 'online-delivery-orders.xlsx', list: live.filter(o => String(o.mode || o.orderType || '').toLowerCase() === 'delivery') }), onRow: null };
     if (kind === 'fee') return kdBreakdown({ title: `${t('o.fee')} ${t('kd.byArea')}`, sub, ic: 'wallet', file: 'online-delivery-by-area.xlsx', groupH: t('kd.area'), countH: t('kd.orders'), valueH: t('o.fee'),
-      items: kdGroup(live.filter(o => oFee(o) > 0), oZone, oZone, oFee) });
+      items: kdGroup(live.filter(o => ooFee(o) > 0), oZone, oZone, ooFee) });
     if (kind === 'grand') return kdBreakdown({ title: `${t('o.grand')} ${t('kd.byBranch')}`, sub, ic: 'chart', file: 'online-total-by-branch.xlsx', groupH: t('kd.branch'), countH: t('kd.orders'), valueH: t('o.grand'),
       items: kdGroup(live, o => String(o.branchId || '') || oBranch(o), oBranch, oTotal) });
     return null;
