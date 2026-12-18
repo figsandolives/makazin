@@ -727,6 +727,7 @@ PAGES['online-orders'] = view => {
       <button class="btn btn-ghost" data-oo="print">${icon('printer')}<span>${t('o.printReport')}</span><em class="sel-n"></em></button>
       <button class="btn btn-primary" data-oo="export">${icon('download')}<span>${t('o.download')}</span><em class="sel-n"></em></button>`, t('oo.sub'))}
     <section class="kpis" id="ooK"></section>
+    <div id="ooDeferred"></div>
     <section class="card table-card" data-anim>
       <div class="toolbar it-tools">
         <label class="search-field">${icon('search')}<input type="search" id="ooQ" placeholder="${t('o.searchPh')}" value="${esc(st.q)}" autocomplete="off"></label>
@@ -745,7 +746,10 @@ PAGES['online-orders'] = view => {
       <footer class="pager" id="ooPager"></footer>
     </section>`;
 
-  const all = () => Object.entries(OO.rows).map(([id, o]) => ({ id, o: { ...o, orderId: o.orderId || id } })).sort((a, b) => oTime(b.o) - oTime(a.o));
+  const all = () => Object.entries(OO.rows).map(([id, o]) => ({ id, o: { ...o, orderId: o.orderId || id } })).sort((a, b) => oDayKey(b.id, b.o) - oDayKey(a.id, a.o));
+  // The real time it was made (oTime puts a deferred invoice at midnight of its accounting day)
+  const ooClock = x => createdSort(x.id, x.o) || oTime(x.o);
+  const ooDeferText = x => (!oDeferred(x.id, x.o) ? '' : `${t('o.deferredTo')} ${x.o.accountingDate} (${t('o.createdOn')} ${ymdLocal(ooClock(x))})`);
   const matches = o => (st.branch === 'all' || String(o.branchId || '') === st.branch)
     && (st.catalog === 'all' || ooCatalog(o) === st.catalog)
     && (st.type === 'all' || String(o.mode || o.orderType || '').toLowerCase() === st.type)
@@ -775,6 +779,9 @@ PAGES['online-orders'] = view => {
     ].join(''), first);
     const branchIds = [...new Set(rows.map(x => String(x.o.branchId || '')).filter(Boolean))];
     setHtml($('#ooBranch', view), `<option value="all">${t('allBranches')}</option>` + branchIds.map(id => `<option value="${esc(id)}" ${st.branch === id ? 'selected' : ''}>${esc(oBranch({ branchId: id }))}</option>`).join(''));
+    // A date filter: the invoices created in it but deferred to another day, in a card above the list
+    const outs = (st.from || st.to) ? rows.filter(x => oDeferred(x.id, x.o) && inRange(createdSort(x.id, x.o), st.from, st.to) && !inRange(oTime(x.o), st.from, st.to)) : [];
+    setHtml($('#ooDeferred', view), deferCard(outs));
     setHtml($('#ooPager', view), pagerHtml(st, list.length));
     const slice = list.slice((st.page - 1) * st.per, st.page * st.per);
     pageIds = slice.map(x => x.id);
@@ -783,11 +790,11 @@ PAGES['online-orders'] = view => {
       const o = x.o, c = oCancelled(o);
       return `<tr data-id="${esc(x.id)}" class="${first ? 'row-in' : ''}${c ? ' is-cancelled' : ''}" style="--r:${i}">
         <td class="sel-col"><input type="checkbox" data-sel ${st.sel.has(x.id) ? 'checked' : ''} aria-label="${esc(oNum(o))}"></td>
-        <td data-label="${t('o.number')}"><span class="cell-2"><b class="mono">#${esc(oNum(o))}</b>${c ? `<small class="cancel-note">${esc(oCancelText(o))}</small>` : ''}${ooLastEdit(o) ? `<small class="badge tone-warning" title="${esc(ooEditTitle(o))}">${icon('pencil')}${t('oo.edited')}</small>` : ''}${promoBadges(o)}</span></td>
+        <td data-label="${t('o.number')}"><span class="cell-2"><b class="mono">#${esc(oNum(o))}</b>${c ? `<small class="cancel-note">${esc(oCancelText(o))}</small>` : ''}${oDeferred(x.id, o) ? `<small class="defer-note">${icon('clock')}${esc(ooDeferText(x))}</small>` : ''}${ooLastEdit(o) ? `<small class="badge tone-warning" title="${esc(ooEditTitle(o))}">${icon('pencil')}${t('oo.edited')}</small>` : ''}${promoBadges(o)}</span></td>
         <td data-label="${t('o.customer')}">${esc(oCustName(o))}</td>
         <td data-label="${t('o.zone')}">${esc(oZone(o))}</td>
         <td data-label="${t('c.phone')}"><span class="mono">${esc(oPhone(o))}</span></td>
-        <td data-label="${t('c.date')}"><span class="date">${fmtDateTime(oTime(o))}</span></td>
+        <td data-label="${t('c.date')}"><span class="date">${fmtDateTime(ooClock(x))}</span></td>
         <td data-label="${t('oo.catalog')}">${catBadge(o)}</td>
         <td data-label="${t('o.type')}">${esc(oType(o))}</td>
         <td data-label="${t('o.net')}" class="end">${ooDisc(o) > 0 ? `<span class="cell-2 oo-money"><span class="num">${fmtMoney(ooNet(o))}</span><small class="oo-sub" title="${esc(t('o.beforeDisc'))}: ${esc(moneyPlain(Number(o.subtotal || 0)))}">${esc(promoText(o, 'disc'))} -${fmtMoney(ooDisc(o))}</small></span>` : `<span class="num">${fmtMoney(ooNet(o))}</span>`}</td>
@@ -806,9 +813,9 @@ PAGES['online-orders'] = view => {
 
   const catLabel = () => t('oo.cat.' + st.catalog);
   function exportRows() {
-    const rows = chosen().map(({ o }) => ({
-      [t('o.number')]: oNum(o), [t('o.status')]: oCancelled(o) ? t('o.cancelled') : t('o.active'), [t('o.cancelledByCol')]: o.cancelledByName || '', [t('o.cancelledAt')]: o.cancelledAt ? fmtDateTime(o.cancelledAt) : '',
-      [t('o.customer')]: oCustName(o), [t('o.zone')]: oZone(o), [t('c.phone')]: oPhone(o), [t('c.date')]: fmtDateTime(oTime(o)), [t('oo.catalog')]: t('oo.cat.' + ooCatalog(o)),
+    const rows = chosen().map(x => ({ x, o: x.o })).map(({ x, o }) => ({
+      [t('o.number')]: oNum(o), [t('o.status')]: oCancelled(o) ? t('o.cancelled') : t('o.active'), [t('o.deferredCol')]: ooDeferText(x), [t('o.cancelledByCol')]: o.cancelledByName || '', [t('o.cancelledAt')]: o.cancelledAt ? fmtDateTime(o.cancelledAt) : '',
+      [t('o.customer')]: oCustName(o), [t('o.zone')]: oZone(o), [t('c.phone')]: oPhone(o), [t('c.date')]: fmtDateTime(ooClock(x)), [t('oo.catalog')]: t('oo.cat.' + ooCatalog(o)),
       [t('o.type')]: oType(o), [t('oo.promo')]: ooPromos(o).map(k => promoText(o, k)).join('، '), [t('o.beforeDisc')]: oCancelled(o) ? 0 : +(Number(o.subtotal ?? oSub(o)) || 0).toFixed(3), [t('o.discount')]: +ooDisc(o).toFixed(3),
       [t('o.net')]: +ooNet(o).toFixed(3), [t('o.fee')]: +ooFee(o).toFixed(3), [t('o.grand')]: +oTotal(o).toFixed(3), [t('o.payment')]: oPay(o) }));
     excelOut(rows, 'online-orders-report.xlsx');
@@ -819,7 +826,7 @@ PAGES['online-orders'] = view => {
     const tot = list.reduce((a, { o }) => ({ net: a.net + ooNet(o), fee: a.fee + ooFee(o), all: a.all + oTotal(o) }), { net: 0, fee: 0, all: 0 });
     printDoc(t('online-orders'), [[t('c.from'), st.from || '-'], [t('c.to'), st.to || '-'], [t('oo.catalog'), catLabel()], [t('oo.promo'), t('oo.promo.' + st.promo)]],
       [t('o.number'), t('o.customer'), t('c.phone'), t('o.zone'), t('oo.catalog'), t('o.type'), t('o.net'), t('o.fee'), t('o.grand'), t('c.date')],
-      list.map(({ o }) => [ooPromos(o).length ? `${oNum(o)} (${ooPromos(o).map(k => promoText(o, k)).join('، ')})` : oNum(o), oCustName(o), oPhone(o), oZone(o), t('oo.cat.' + ooCatalog(o)), oType(o), moneyPlain(ooNet(o)), moneyPlain(ooFee(o)), moneyPlain(oTotal(o)), fmtDateTime(oTime(o))]),
+      list.map(x => { const o = x.o; return [[ooPromos(o).length ? `${oNum(o)} (${ooPromos(o).map(k => promoText(o, k)).join('، ')})` : oNum(o), ooDeferText(x)].filter(Boolean).join(' — '), oCustName(o), oPhone(o), oZone(o), t('oo.cat.' + ooCatalog(o)), oType(o), moneyPlain(ooNet(o)), moneyPlain(ooFee(o)), moneyPlain(oTotal(o)), fmtDateTime(ooClock(x))]; }),
       [[t('o.net'), moneyPlain(tot.net)], [t('o.fee'), moneyPlain(tot.fee)], [t('o.grand'), moneyPlain(tot.all)]]);
   }
 
@@ -846,7 +853,7 @@ PAGES['online-orders'] = view => {
      store, the tracking screen, the customer's account and every printed invoice show it. The server keeps
      who changed what in order.edits; the total moves with the delivery fee. */
   let saving = false;
-  const OO_FIELD = { customerName: 'o.customer', phone: 'c.phone', areaName: 'o.zone', address: 'o.address', mode: 'o.type', branchId: 'o.branch', paymentMethod: 'o.payment', deliveryFee: 'o.fee', total: 'o.grand' };
+  const OO_FIELD = { customerName: 'o.customer', phone: 'c.phone', areaName: 'o.zone', address: 'o.address', mode: 'o.type', branchId: 'o.branch', paymentMethod: 'o.payment', deliveryFee: 'o.fee', total: 'o.grand', accountingDate: 'o.deferDate' };
   const ooFieldVal = (k, v) => (v == null || v === '' ? '-' : k === 'mode' ? oType({ mode: v }) : k === 'branchId' ? oBranch({ branchId: v }) : k === 'paymentMethod' ? oPay({ paymentMethod: v })
     : k === 'deliveryFee' || k === 'total' ? fmtMoney(Number(v)) : esc(v));
   function openEdit(id) {
@@ -863,6 +870,9 @@ PAGES['online-orders'] = view => {
     const branchIds = [...new Set([String(o.branchId || ''), ...Object.keys(PLATFORM_BRANCH)].filter(Boolean))];
     const fee0 = Number(o.deliveryFee || 0) || 0, total0 = Number(o.total || 0) || 0;
     const edits = Array.isArray(o.edits) ? o.edits.slice().reverse() : [];
+    // Deferral (same rules as a cashier invoice): never pre-fill the order's own day
+    const createdYmd = ymdLocal(createdSort(id, o)), todayYmd = ymdLocal(Date.now());
+    const deferred0 = oDeferred(id, o), deferInit = deferred0 ? o.accountingDate : '';
     const dr = freshDrawer(true);
     dr.innerHTML = `
       <header class="dr-head"><span class="ph-ic sm">${icon('pencil')}</span><div><h2 id="drawerTitle">${t('o.editTitle')} #${esc(oNum(o))}</h2><p>${esc(oBranch(o))} · ${fmtDateTime(oTime(o))}</p></div>
@@ -884,6 +894,8 @@ PAGES['online-orders'] = view => {
             <div class="field"><label for="ooPay">${t('o.payment')}</label><div class="select"><select id="ooPay">${pays.map(([k, l]) => `<option value="${esc(k)}" ${payNow === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
             <div class="field"><label for="ooFee">${t('o.fee')}</label><input id="ooFee" type="number" step="0.001" min="0" dir="ltr" value="${fee0.toFixed(3)}"><small class="err"></small></div>
           </div>
+          <div class="def-wrap"><label class="check-line"><input type="checkbox" id="ooDefer" ${deferred0 ? 'checked' : ''}> ${t('o.defer')}</label>
+            <div class="field${deferred0 ? '' : ' hidden'}" id="ooDeferWrap"><label for="ooDeferDate">${t('o.deferDate')}</label><input type="date" id="ooDeferDate" dir="ltr" value="${esc(deferInit)}" ${canDeferPast() ? '' : `min="${todayYmd}"`}><small class="err"></small></div></div>
           <div class="field"><label for="ooNote">${t('oo.editNote')}</label><textarea id="ooNote" rows="2" placeholder="${t('oo.editNotePh')}"></textarea></div>
           <div class="ed-totals" id="ooTot"></div>
           <small class="err" id="ooErr"></small>
@@ -903,6 +915,7 @@ PAGES['online-orders'] = view => {
     const paint = () => { $('#ooTot', dr).innerHTML = `<div><span>${t('o.net')}</span><b>${fmtMoney(r3(total0 - fee0))}</b></div><div><span>${t('o.fee')}</span><b>${fmtMoney(fee())}</b></div><div class="grand"><span>${t('o.grand')}</span><b>${fmtMoney(total())}</b></div>`; };
     paint();
     $('#ooFee', dr).addEventListener('input', paint);
+    $('#ooDefer', dr).addEventListener('change', e => $('#ooDeferWrap', dr).classList.toggle('hidden', !e.target.checked));
     $('#ooMode', dr).addEventListener('change', e => { if (e.target.value === 'pickup') { $('#ooFee', dr).value = (0).toFixed(3); paint(); } });
     const fieldErr = (sel, msg) => { const f = $(sel, dr).closest('.field'); f.classList.toggle('invalid', !!msg); $('.err', f).textContent = msg || ''; if (msg) $(sel, dr).focus(); return !!msg; };
 
@@ -916,9 +929,13 @@ PAGES['online-orders'] = view => {
       if (fieldErr('#ooPhone', phone && !/^\d{8,15}$/.test(phone) ? t('oo.badPhone') : '')) return;
       const feeRaw = Number(toLatin($('#ooFee', dr).value));
       if (fieldErr('#ooFee', !Number.isFinite(feeRaw) || feeRaw < 0 ? t('oo.badFee') : '')) return;
+      const deferOn = $('#ooDefer', dr).checked, deferDate = $('#ooDeferDate', dr).value;
+      if (fieldErr('#ooDeferDate', !deferOn ? '' : !deferDate ? t('o.pickDeferDate') : deferDate === createdYmd ? t('o.deferSameDay')
+        : !canDeferPast() && deferDate < todayYmd && deferDate !== o.accountingDate ? t('o.deferNoPast') : '')) return;
       const changes = {
         customerName: $('#ooName', dr).value.trim(), phone, areaName: $('#ooArea', dr).value, address: $('#ooAddr', dr).value.trim(),
-        mode: $('#ooMode', dr).value, branchId: $('#ooBr', dr).value, paymentMethod: $('#ooPay', dr).value, deliveryFee: r3(feeRaw)
+        mode: $('#ooMode', dr).value, branchId: $('#ooBr', dr).value, paymentMethod: $('#ooPay', dr).value, deliveryFee: r3(feeRaw),
+        accountingDate: deferOn ? deferDate : ''
       };
       const btn = $('#ooSave', dr); saving = true; btn.classList.add('loading');
       try {

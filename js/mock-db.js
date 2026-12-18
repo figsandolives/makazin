@@ -284,6 +284,7 @@ window.MOCK_DB = (() => {
         if (changes.deliveryFee) changes.total = [o.total, r3(o.total - r3(o.deliveryFee) + Number(body.changes.deliveryFee))];
         if (!Object.keys(changes).length && !body.note) return { ok: true, unchanged: true, order: o };
         Object.entries(changes).forEach(([k, [, v]]) => { o[k] = k === 'deliveryFee' ? r3(v) : v; });
+        if (changes.accountingDate) o.isInvoiceDeferred = !!o.accountingDate;
         const at = new Date().toISOString();
         o.edits = [...(o.edits || []), { at, by: { id: 'users_mock', name: body.editorName || '', role: 'manager' }, note: body.note || '', changes }];
         o.editedAt = o.updatedAt = at;
