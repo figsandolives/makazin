@@ -9,23 +9,6 @@
    the branches and took any invoice), a wrong number is shown instead of being dropped (which
    deleted the price), and typed prices survive live updates and ask before being thrown away.
    ===================================================================== */
-// أسعار التوصيل الجديدة (ملف «أسعار التوصيل الجديدة للموظفين»، 2026-12-20): [المنطقة، المخبز حولي واليرموك، المطعم أبو الحصانية]
-const NEW_DELIVERY_PRICES = [
-  ['ابو فطيرة', 2, 1], ['اشبيليا', 2, 2], ['الاحمدي', 2, 2], ['الاندلس', 2, 2], ['الجابرية', 1, 2], ['الجهراء', 2, 2],
-  ['الخالدية', 1, 2], ['الدسمة', 2, 2], ['الدعية', 1, 2], ['الرابية', 2, 2], ['الرحاب', 2, 2], ['الرقة', 2, 2],
-  ['الرقعي', 2, 2], ['الرميثية', 1, 2], ['الروضة', 1, 2], ['الزهراء', 1, 2], ['السالمية', 2, 2], ['السرة', 1, 2],
-  ['السلام', 1, 2], ['الشامية', 1, 2], ['الشعب', 2, 2], ['الشعب البحري', 2, 2], ['الشهداء', 1, 2], ['الشويخ', 2, 2],
-  ['الصباحية', 2, 2], ['الصديق', 1, 2], ['الصليبية', 2, 2], ['الصليبيخات', 2, 2], ['الظهر', 2, 2], ['العارضية', 2, 2],
-  ['العدان', 2, 2], ['العديلية', 1, 2], ['العقيلة', 2, 1], ['العمرية', 2, 2], ['الفحيحيل', 2, 2], ['الفردوس', 2, 2],
-  ['الفنطاس', 2, 1], ['الفنيطيس', 2, 1], ['الفيحاء', 1, 2], ['القادسية', 1, 2], ['القرين', 2, 2], ['القصر', 2, 2],
-  ['القصور', 2, 2], ['القيروان', 2, 2], ['المسايل', 2, 2], ['المطلاع', 5, 5], ['المنصورية', 1, 2], ['المنقف', 2, 2],
-  ['المهبولة', 2, 1], ['النزهة', 1, 2], ['النعيم', 2, 2], ['النهضة', 2, 2], ['الواحة', 2, 2], ['اليرموك', 1, 2],
-  ['ام الهيمان', 4, 3], ['بيان', 1, 2], ['تيماء', 2, 2], ['جابر الاحمد', 2, 2], ['جابر العلي', 2, 1], ['جنوب عبدالله المبارك', 2, 2],
-  ['حطين', 1, 2], ['حولي', 1, 2], ['خيطان', 2, 2], ['سعد العبدالله', 2, 2], ['سلوى', 2, 2], ['شرق', 2, 2],
-  ['شمال غرب الصليبيخات', 2, 2], ['صباح الاحمد', 6, 6], ['صباح السالم', 2, 2], ['صباح الناصر', 2, 2], ['عبدالله السالم', 1, 2], ['عبدالله مبارك', 2, 2],
-  ['غرب عبدالله مبارك', 2, 2], ['غرناطة', 2, 2], ['فهد الاحمد', 2, 2], ['قرطبة', 1, 2], ['كيفان', 1, 2], ['مبارك الكبير', 2, 2],
-  ['مشرف', 1, 2], ['ميدان حولي', 2, 2], ['هدية', 2, 2], ['غرب مشرف (مبارك العبدالله)', 1, 2]];
-
 LIVE_ROUTES.add('delivery-fees');
 
 PAGES['delivery-fees'] = view => {
@@ -41,7 +24,6 @@ PAGES['delivery-fees'] = view => {
   view.innerHTML = `
     ${pageHeader('delivery-fees', `<button class="btn btn-primary" data-dp="save">${icon('check')}<span>${t('dp.save')}</span></button>`, t('dp.sub'))}
     <div class="dp-groups"><div class="seg" id="dpSeg" role="tablist"><i class="thumb"></i>${GROUPS.map(g => `<button role="tab" class="${st.group === g ? 'on' : ''}" data-group="${g}">${icon('building')}<span>${t('dp.g_' + g)}</span></button>`).join('')}</div></div>
-    <section class="card dp-new" id="dpNew" hidden></section>
     <section class="kpis" id="dpK"></section>
     <section class="card table-card" data-anim>
       <div class="toolbar it-tools">
@@ -116,35 +98,7 @@ PAGES['delivery-fees'] = view => {
         <td data-label="${t('dp.source')}"><span class="badge tone-${{ saved: 'success', invoices: 'info', unknown: 'neutral' }[r.source]}"><i></i>${t('dp.s_' + r.source)}</span></td></tr>`).join('')
       : `<tr class="empty"><td colspan="3"><div class="empty-state">${icon('search')}<b>${t('emptyTitle')}</b><small>${t('emptySub')}</small></div></td></tr>`);
     first = false;
-    marks(); drawNew();
-  }
-  // The new price sheet: the prices that still differ from what is saved, for both groups
-  function newDiffs() {
-    const up = {}, areas = new Set(), at = Date.now();
-    NEW_DELIVERY_PRICES.forEach(([area, main, abu]) => [['mainYarmouk', main], ['abuHasaniya', abu]].forEach(([g, price]) => {
-      if (saved(area, g) === price) return;
-      const old = (prices()[g] || {})[area], path = `deliveryPrices/${g}/${area}`;
-      if (old && typeof old === 'object') Object.assign(up, { [`${path}/price`]: price, [`${path}/updatedAt`]: at });
-      else up[path] = { area, price, groupKey: g, groupLabel: LABEL[g], updatedAt: at };
-      areas.add(area);
-    }));
-    return { up, n: Object.keys(up).filter(k => !k.endsWith('/updatedAt')).length, m: areas.size };
-  }
-  function drawNew() {
-    const box = $('#dpNew', view); if (!box) return;
-    const { n, m } = newDiffs();
-    box.hidden = !n;
-    if (n) setHtml(box, `<div class="dp-new-in">${icon('alert')}<div><b>${t('dp.newTitle')}</b><small class="muted">${t('dp.newSub').replace('{n}', n).replace('{m}', m)}</small></div>
-      <span class="tb-spacer"></span><button class="btn btn-primary" data-dp="applyNew">${icon('check')}<span>${t('dp.newGo')}</span></button></div>`);
-  }
-  async function applyNew() {
-    if (saving || !LIVE.loaded(PATHS)) return;
-    const { up, m } = newDiffs(); if (!Object.keys(up).length) return drawNew();
-    if (!(await confirmDialog({ title: t('dp.newQ'), body: `<p class="cf-note">${t('dp.newNote').replace('{m}', m)}</p>`, ok: t('dp.newGo'), icon: 'check' }))) return;
-    const btn = $('[data-dp="applyNew"]', view); saving = true; btn && btn.classList.add('loading');
-    try { await LIVE.update(newDiffs().up); edits.clear(); toast(t('dp.newDone')); first = true; draw(); }
-    catch (e) { toast(t('dp.saveFailed'), { tone: 'danger', ic: 'alert' }); }
-    finally { saving = false; btn && btn.classList.remove('loading'); }
+    marks();
   }
   // Changed and wrong prices are marked, and the save buttons say how many changed
   function marks() {
@@ -219,7 +173,6 @@ PAGES['delivery-fees'] = view => {
   view.addEventListener('click', e => {
     const g = e.target.closest('[data-group]'); if (g) return switchGroup(g.dataset.group);
     if (e.target.closest('[data-dp="save"]')) save();
-    if (e.target.closest('[data-dp="applyNew"]')) applyNew();
   });
   // Card pages: areas with a price / without one; a row jumps to that area's price box
   const closeDrill = kpiDrills(view, { paths: PATHS, ready: () => LIVE.loaded(PATHS), build: kind => {
