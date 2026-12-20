@@ -149,6 +149,11 @@ async function labelZpl(rec, copies) {
     fittedLine(ctx, m.label, m.x, 212, m.w, { maxSize: 20, minSize: 14 });
     fittedLine(ctx, m.value, m.x, 242, m.w, { maxSize: 21, minSize: 13, direction: m.dir });
   });
+  return canvasZpl(c, copies);
+}
+/* A drawn canvas → one ZPL ^GFA bitmap (dark pixels print), N copies */
+function canvasZpl(c, copies) {
+  const ctx = c.getContext('2d', { willReadFrequently: true });
   const img = ctx.getImageData(0, 0, c.width, c.height).data, rowBytes = Math.ceil(c.width / 8);
   let hex = '';
   for (let y = 0; y < c.height; y++) for (let bx = 0; bx < rowBytes; bx++) {
@@ -164,6 +169,10 @@ async function labelZpl(rec, copies) {
   return ['^XA', `^PW${c.width}`, `^LL${c.height}`, '^LH0,0', '^PR4', '^MD24', `^FO0,0^GFA,${total},${total},${rowBytes},${hex}^FS`, `^PQ${Math.max(1, Math.floor(copies))}`, '^XZ'].join('\n');
 }
 async function printLabel(rec, copies) {
+  if (rec.itemType === 'contact') {
+    if (window.figsDesktop && window.figsDesktop.isDesktopApp) { await window.figsDesktop.printZpl({ zpl: await contactZpl(copies) }); return; }
+    printHtml(contactHtml(copies)); return;
+  }
   await needLib('JsBarcode');
   if (window.figsDesktop && window.figsDesktop.isDesktopApp) { await window.figsDesktop.printZpl({ zpl: await labelZpl(rec, copies) }); return; }
   printHtml(labelHtml(rec, copies));
@@ -198,9 +207,11 @@ PAGES['sticker-maker'] = view => {
         <div class="sm-search"><label class="search-field">${icon('search')}<input type="search" id="smQ" placeholder="${t('sm.searchPh')}" value="${esc(st.q)}" autocomplete="off" role="combobox" aria-controls="smRes" aria-expanded="false"></label>
           <div class="sm-results" id="smRes" role="listbox" hidden></div></div>
         <div id="smPicked"></div>
+        <div class="sm-ready"><span class="sm-label">${t('sm.ready')}</span>
+          <button type="button" class="sm-hit" id="smContact"><span class="cell-2"><b>${t('sm.contact')}</b><small>${t('sm.contactSub')}</small></span><span class="badge tone-accent mono">75 × 50</span></button></div>
       </div>
       <div class="card sm-stage-card" data-anim>
-        <header class="card-head"><h3>${t('preview')}</h3><span class="muted mono">57 × 38 mm</span></header>
+        <header class="card-head"><h3>${t('preview')}</h3><span class="muted mono" id="smSize">57 × 38 mm</span></header>
         <div class="sm-stage" id="smStage"></div>
       </div>
     </section>`;
@@ -240,26 +251,33 @@ PAGES['sticker-maker'] = view => {
     draw();
   });
 
+  $('#smContact', view).addEventListener('click', () => { st.rec = { itemType: 'contact' }; st.q = ''; q.value = ''; res.hidden = true; draw(); });
+
   /* ---------- preview: the real label document, scaled to fit ---------- */
+  const isContact = () => !!(st.rec && st.rec.itemType === 'contact');
+  const dims = () => (isContact() ? CONTACT : LABEL);
   const PREVIEW_CSS = `html, body { width: 100% !important; height: 100% !important; display: flex; justify-content: center; align-items: center; overflow: hidden !important; background: transparent; }
-    .sheet { flex: 0 0 57mm; transform: scale(var(--s, 2.35)); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+    .sheet { flex: 0 0 auto; transform: scale(var(--s, 2.35)); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
     .meta-card.production, .meta-card.expiry, .ingredients { cursor: pointer; border-radius: .6mm; transition: background .15s; }
     .meta-card.production:hover, .meta-card.expiry:hover, .ingredients:hover { background: rgba(22, 163, 74, .14); outline: .25mm dashed #16a34a; }`;
   let frame = null, ro = null;
   const fit = () => {
     if (!frame || !frame.contentDocument) return;
-    const px = LABEL.widthMm * 96 / 25.4, py = LABEL.heightMm * 96 / 25.4;
-    const s = Math.max(0.8, Math.min(2.6, (frame.clientWidth - 24) / px, (frame.clientHeight - 24) / py));
+    const px = dims().widthMm * 96 / 25.4, py = dims().heightMm * 96 / 25.4;
+    const s = Math.max(0.8, Math.min(isContact() ? 4 : 2.6, (frame.clientWidth - 24) / px, (frame.clientHeight - 24) / py));
     frame.contentDocument.documentElement.style.setProperty('--s', s.toFixed(3));
   };
   async function paintPreview() {
     const stage = $('#smStage', view);
+    $('#smSize', view).textContent = `${dims().widthMm} × ${dims().heightMm} mm`;
     if (!st.rec) { frame = null; stage.innerHTML = `<div class="empty-state sm-empty">${icon('tag')}<b>${t('sm.empty')}</b><small>${t('sm.emptySub')}</small></div>`; return; }
-    try { await needLib('JsBarcode'); } catch (e) { libFailed(); }
+    if (!isContact()) try { await needLib('JsBarcode'); } catch (e) { libFailed(); }
     if (!view.isConnected || !st.rec) return;
     if (!frame) { stage.innerHTML = `<iframe class="sm-frame" title="${t('preview')}"></iframe><p class="sm-tip">${icon('info')}${t('sm.tip')}</p>`; frame = $('iframe', stage); ro && ro.disconnect(); ro = new ResizeObserver(fit); ro.observe(frame); }
+    $('.sm-tip', stage).innerHTML = `${icon('info')}${t(isContact() ? 'sm.contactTip' : 'sm.tip')}`;
     frame.onload = () => {
       fit();
+      if (isContact()) return;
       const doc = frame.contentDocument;
       [['.meta-card.production', 'productionDate'], ['.meta-card.expiry', 'expiryDate'], ['.ingredients', 'ingredients']].forEach(([sel, f]) => {
         const el = doc.querySelector(sel); if (!el) return;
@@ -267,13 +285,23 @@ PAGES['sticker-maker'] = view => {
         el.addEventListener('dblclick', () => edit(f));
       });
     };
-    frame.srcdoc = labelHtml(st.rec, 1, PREVIEW_CSS);
+    frame.srcdoc = isContact() ? contactHtml(1, PREVIEW_CSS) : labelHtml(st.rec, 1, PREVIEW_CSS);
   }
 
   function drawPicked() {
     const r = st.rec, box = $('#smPicked', view);
     $('#smPrint', view).disabled = !r;
     if (!r) { box.innerHTML = `<p class="muted pc-hint">${icon('info')}${t('sm.pickHint')}</p>`; return; }
+    if (r.itemType === 'contact') {
+      box.innerHTML = `<div class="sm-picked">
+        <div class="sm-picked-head"><span class="ph-ic sm">${icon('tag')}</span><div class="cell-2"><b>${t('sm.contact')}</b><small>75 × 50 mm</small></div></div>
+        <dl class="sm-facts">
+          <div class="wide"><dt>${t('sm.qrLink')}</dt><dd class="mono" dir="ltr">figsolives.online/qr</dd></div>
+          ${CONTACT.whatsapp.map(([n, p]) => `<div><dt>${t('sm.wa')} — ${esc(n)}</dt><dd class="mono">${esc(p)}</dd></div>`).join('')}
+          <div><dt>${esc(CONTACT.landLabel)}</dt><dd class="mono">${esc(CONTACT.land)}</dd></div>
+        </dl></div>`;
+      return;
+    }
     const L = labelInfo(r);
     box.innerHTML = `<div class="sm-picked">
         <div class="sm-picked-head"><span class="ph-ic sm">${icon(r.itemType === 'product' ? 'box' : 'package')}</span><div class="cell-2"><b>${esc(L.nameAr)}</b><small>${esc(L.nameEn)}</small></div>

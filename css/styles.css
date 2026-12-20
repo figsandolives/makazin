@@ -1541,6 +1541,8 @@ tr.is-cancelled .num, tr.is-cancelled b.num { text-decoration: line-through; tex
 .sm-results[hidden] { display: none; }
 .sm-hit { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 48px; padding: 6px 10px; border-radius: 10px; text-align: start; transition: background var(--fast); }
 .sm-hit:hover, .sm-hit:focus-visible { background: var(--surface-2); }
+.sm-ready { display: grid; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px dashed var(--border-2); }
+.sm-ready .sm-hit { width: 100%; border: 1px solid var(--border-2); background: var(--surface); }
 .sm-picked { display: grid; gap: 12px; padding: 14px; border-radius: 14px; background: var(--surface-2); animation: popIn 200ms var(--ease); }
 .sm-picked-head { display: flex; align-items: center; gap: 10px; }
 .sm-picked-head .cell-2 { flex: 1; min-width: 0; }
