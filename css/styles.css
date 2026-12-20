@@ -1954,6 +1954,10 @@ tr.pt-empty td { color: var(--text-3); }
 .badge > svg { width: 13px; height: 13px; }
 /* Delivery fees */
 .dp-groups { margin-bottom: 16px; }
+.dp-new { margin-bottom: 16px; padding: 14px 18px; border-inline-start: 4px solid var(--success, #2e7d32); }
+.dp-new-in { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dp-new-in > .ic { width: 22px; height: 22px; color: var(--success, #2e7d32); }
+.dp-new-in small { display: block; margin-top: 2px; }
 .dp-groups .seg button { display: inline-flex; align-items: center; gap: 8px; height: 38px; padding-inline: 16px; }
 .dp-groups .seg button .ic { width: 16px; height: 16px; }
 .dp-groups .seg button.on { color: var(--primary); }

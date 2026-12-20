@@ -822,7 +822,8 @@ Object.assign(I18N.ar, {
   'dp.s_saved': 'محفوظ', 'dp.s_invoices': 'من الفواتير السابقة', 'dp.s_unknown': 'غير معروف', 'dp.fromCashier': 'أضافها الكاشير',
   'dp.kAreas': 'عدد المناطق', 'dp.kKnown': 'أسعار معروفة', 'dp.kMissing': 'بدون سعر', 'dp.changed': '{n} تعديل غير محفوظ',
   'dp.badPrice': 'سعر غير صحيح في «{a}»', 'dp.saved': 'تم حفظ أسعار التوصيل', 'dp.saveFailed': 'تعذر حفظ أسعار التوصيل', 'dp.nothing': 'لا يوجد تغيير للحفظ',
-  'dp.discardQ': 'تجاهل التعديلات؟', 'dp.discardNote': 'عندك أسعار لم تُحفظ في هذا القسم — ستضيع إذا انتقلت', 'dp.discard': 'تجاهل وانتقال'
+  'dp.discardQ': 'تجاهل التعديلات؟', 'dp.discardNote': 'عندك أسعار لم تُحفظ في هذا القسم — ستضيع إذا انتقلت', 'dp.discard': 'تجاهل وانتقال',
+  'dp.newTitle': 'أسعار التوصيل الجديدة', 'dp.newSub': '{n} سعر يتغير في الفرعين ({m} منطقة) — نفس السعر في الكاشير والموقع', 'dp.newGo': 'تطبيق الأسعار الجديدة', 'dp.newQ': 'تطبيق الأسعار الجديدة؟', 'dp.newNote': 'تنحفظ أسعار {m} منطقة للفرعين، والكاشير يستخدمها فوراً. باقي المناطق ما تتغير.', 'dp.newDone': 'تم تطبيق الأسعار الجديدة'
 });
 Object.assign(I18N.en, {
   'dp.sub': 'The cashier uses them automatically by its branch and the customer’s area', 'dp.save': 'Save prices', 'dp.g_mainYarmouk': 'Main branch & Yarmouk', 'dp.g_abuHasaniya': 'Abu Al-Hasaniya branch',
@@ -830,7 +831,8 @@ Object.assign(I18N.en, {
   'dp.s_saved': 'Saved', 'dp.s_invoices': 'From past invoices', 'dp.s_unknown': 'Unknown', 'dp.fromCashier': 'Added by cashier',
   'dp.kAreas': 'Areas', 'dp.kKnown': 'Known prices', 'dp.kMissing': 'Without price', 'dp.changed': '{n} unsaved changes',
   'dp.badPrice': 'Invalid price for “{a}”', 'dp.saved': 'Delivery prices saved', 'dp.saveFailed': 'Couldn’t save delivery prices', 'dp.nothing': 'Nothing changed',
-  'dp.discardQ': 'Discard changes?', 'dp.discardNote': 'You have unsaved prices in this group — they’ll be lost if you switch', 'dp.discard': 'Discard and switch'
+  'dp.discardQ': 'Discard changes?', 'dp.discardNote': 'You have unsaved prices in this group — they’ll be lost if you switch', 'dp.discard': 'Discard and switch',
+  'dp.newTitle': 'New delivery prices', 'dp.newSub': '{n} prices change across both branches ({m} areas) — same price on the cashier and the website', 'dp.newGo': 'Apply new prices', 'dp.newQ': 'Apply the new prices?', 'dp.newNote': 'Prices for {m} areas are saved for both branches and the cashier uses them right away. Other areas stay as they are.', 'dp.newDone': 'New prices applied'
 });
 
 /* خصومات */
