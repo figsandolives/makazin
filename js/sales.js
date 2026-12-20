@@ -130,12 +130,12 @@ function oItems(o) {
     const price = Number(it.price ?? it.unitPrice ?? 0) || 0;
     const productName = it.productName || it.name || it.nameAr || nameOf(p) || productId || '-';
     return { ...it, productId, productName, productNameEn: it.productNameEn || it.nameEn || (p && p.nameEn) || '', name: productName, quantity, qty: quantity, price,
-      unit: it.unit || it.unitName || (p && p.unit) || 'حبة', total: Number(it.total ?? it.lineTotal ?? quantity * price) || 0 };
+      unit: it.unit || it.unitName || (p && p.unit) || 'حبة', total: it.freeItem ? 0 : Number(it.total ?? it.lineTotal ?? quantity * price) || 0 };
   });
 }
 function oSub(o) {
   if (oCancelled(o)) return 0;
-  const itemsTotal = oItems(o).reduce((s, it) => s + Number(it.total || it.quantity * it.price || 0), 0);
+  const itemsTotal = oItems(o).reduce((s, it) => s + (it.freeItem ? 0 : Number(it.total || it.quantity * it.price || 0)), 0);
   return Number(o.subTotal ?? o.subtotal ?? o.itemsNetTotal ?? o.netTotal ?? itemsTotal) || 0;
 }
 const oTotal = o => (oCancelled(o) ? 0 : Number(o.total ?? o.grandTotal ?? oSub(o) + oFee(o)) || 0);
@@ -170,6 +170,8 @@ async function excelOut(rows, file) {
 /* ---------- printed invoice (same content as the old page's invoice) ---------- */
 // An online order (also as the reports page lists it) prints with the platform's one invoice design
 const onlineOf = o => (o && (o.online || o.source === 'platform') && OO.rows[String(o.orderId)]) || null;
+// A product given free (discount «خصم قيمة منتج»): its price and total show struck out with 0.000 under them
+const freeCell = (it, m, n) => (it.freeItem ? `<s style="opacity:.6">${m(n)}</s><br><b>${m(0)}</b>` : m(n));
 function printInvoice(o) { const on = onlineOf(o); if (on) return printOnlineInvoice(on, false); printHtml(invoiceDoc(o)); }
 function pdfInvoice(o) { const on = onlineOf(o); if (on) return printOnlineInvoice(on, true); savePdfHtml(invoiceDoc(o), `${t('o.invoice')} ${oNum(o)}`); }
 function invoiceDoc(o) {
@@ -191,8 +193,8 @@ function invoiceDoc(o) {
     <div style="text-align:end">${esc(oBranch(o))}<br>${esc(fmtDateTime(oTime(o)))}</div></header>
     <div class="meta">${meta.map(([k, v]) => `<div><small>${esc(k)}</small>${esc(v)}</div>`).join('')}</div>
     <table><thead><tr><th>${esc(t('o.product'))}</th><th class="n">${esc(t('c.qty'))}</th><th class="n">${esc(t('o.price'))}</th><th class="n">${esc(t('c.total'))}</th></tr></thead>
-    <tbody>${items.length ? items.map(it => `<tr><td>${esc(it.productName)}${it.notes || it.note ? `<div class="note">${esc(it.notes || it.note)}</div>` : ''}</td><td class="n">${esc(fmtNum(it.quantity, 3))} ${esc(it.unit || '')}</td><td class="n">${m(it.price)}</td><td class="n">${m(it.total)}</td></tr>`).join('') : `<tr><td colspan="4">—</td></tr>`}</tbody></table>
-    <div class="totals"><div><span>${esc(t('o.net'))}</span><b>${m(oSub(o))}</b></div><div><span>${esc(t('o.fee'))}</span><b>${m(oFee(o))}</b></div><div><span>${esc(t('o.grand'))}</span><b>${m(oTotal(o))}</b></div></div></body></html>`;
+    <tbody>${items.length ? items.map(it => `<tr><td>${esc(it.productName)}${it.notes || it.note ? `<div class="note">${esc(it.notes || it.note)}</div>` : ''}</td><td class="n">${esc(fmtNum(it.quantity, 3))} ${esc(it.unit || '')}</td><td class="n">${freeCell(it, m, it.price)}</td><td class="n">${freeCell(it, m, it.quantity * it.price)}</td></tr>`).join('') : `<tr><td colspan="4">—</td></tr>`}</tbody></table>
+    <div class="totals">${oDiscount(o) > 0 ? `<div><span>${esc(t('o.discount'))}</span><b>-${m(oDiscount(o))}</b></div>` : ''}<div><span>${esc(t('o.net'))}</span><b>${m(oSub(o))}</b></div><div><span>${esc(t('o.fee'))}</span><b>${m(oFee(o))}</b></div><div><span>${esc(t('o.grand'))}</span><b>${m(oTotal(o))}</b></div></div></body></html>`;
 }
 
 /* A sale invoice in a drawer (the item card opens it like its other documents); print stays a button */
@@ -209,9 +211,9 @@ function invoiceDetails(o) {
       <div class="info-grid three">${meta.map(([a, b]) => `<div><small>${a}</small><b>${esc(b ?? '-')}</b></div>`).join('')}</div>
       <div class="dr-items"><table class="dt compact"><thead><tr><th>${t('o.product')}</th><th class="end">${t('c.qty')}</th><th class="end">${t('o.price')}</th><th class="end">${t('c.total')}</th></tr></thead>
         <tbody>${items.length ? items.map(it => `<tr><td data-label="${t('o.product')}"><b>${esc(it.productName)}</b>${it.notes || it.note ? `<small class="muted"> — ${esc(it.notes || it.note)}</small>` : ''}</td>
-          <td data-label="${t('c.qty')}" class="end num">${qtyFmt(it.quantity)} <small>${esc(it.unit || '')}</small></td><td data-label="${t('o.price')}" class="end num">${m(it.price)}</td><td data-label="${t('c.total')}" class="end num">${m(it.total)}</td></tr>`).join('')
+          <td data-label="${t('c.qty')}" class="end num">${qtyFmt(it.quantity)} <small>${esc(it.unit || '')}</small></td><td data-label="${t('o.price')}" class="end num">${freeCell(it, m, it.price)}</td><td data-label="${t('c.total')}" class="end num">${freeCell(it, m, it.quantity * it.price)}</td></tr>`).join('')
           : `<tr><td colspan="4" class="muted">—</td></tr>`}</tbody></table></div>
-      <div class="inv-totals"><div><span>${t('o.net')}</span><b class="num">${m(oSub(o))}</b></div><div><span>${t('o.fee')}</span><b class="num">${m(oFee(o))}</b></div><div class="grand"><span>${t('o.grand')}</span><b class="num">${m(oTotal(o))}</b></div></div>
+      <div class="inv-totals">${oDiscount(o) > 0 ? `<div class="neg"><span>${t('o.discount')}</span><b class="num">-${m(oDiscount(o))}</b></div>` : ''}<div><span>${t('o.net')}</span><b class="num">${m(oSub(o))}</b></div><div><span>${t('o.fee')}</span><b class="num">${m(oFee(o))}</b></div><div class="grand"><span>${t('o.grand')}</span><b class="num">${m(oTotal(o))}</b></div></div>
     </div>
     <footer class="dr-foot"><button class="btn btn-ghost" data-close>${t('close')}</button><span class="tb-spacer"></span><button class="btn btn-primary" id="invPrint">${icon('printer')}<span>${t('print')}</span></button></footer>`;
   openLayer('#drawer');
@@ -437,7 +439,8 @@ PAGES.orders = view => {
     if (!orig) return;
     if (oCancelled(orig)) { toast(oCancelText(orig), { tone: 'danger', ic: 'alert' }); return; }
     const d = { items: oItems(orig).map(it => ({ ...it, notes: it.notes || it.note || '' })), pick: null };
-    const dDisc = orig.discountType || (oDiscount(orig) > 0 ? 'fixed' : 'none');
+    d.free = d.items.find(it => it.freeItem) || null; // the product given free («خصم قيمة منتج»)
+    const dDisc = orig.discountType === 'item' && !d.free ? 'none' : orig.discountType || (oDiscount(orig) > 0 ? 'fixed' : 'none');
     const dr = freshDrawer(true);
     dr.innerHTML = `
       <header class="dr-head"><span class="ph-ic sm">${icon('pencil')}</span><div><h2 id="drawerTitle">${t('o.editTitle')} #${esc(oNum(orig))}</h2><p>${esc(oBranch(orig))} · ${fmtDateTime(oTime(orig))}</p></div>
@@ -455,8 +458,9 @@ PAGES.orders = view => {
         </section>
         <section class="ed-sec"><h3>${t('o.discount')}</h3>
           <div class="form-grid">
-            <div class="field"><label for="eDiscType">${t('o.discType')}</label><div class="select"><select id="eDiscType">${['none', 'percent', 'fixed'].map(k => `<option value="${k}" ${dDisc === k ? 'selected' : ''}>${t('o.disc.' + k)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
-            <div class="field"><label for="eDiscVal">${t('o.discValue')}</label><input id="eDiscVal" inputmode="decimal" dir="ltr" value="${esc(orig.discountValue || oDiscount(orig) || '')}" placeholder="30" autocomplete="off"></div>
+            <div class="field"><label for="eDiscType">${t('o.discType')}</label><div class="select"><select id="eDiscType">${['none', 'percent', 'fixed', 'item'].map(k => `<option value="${k}" ${dDisc === k ? 'selected' : ''}>${t('o.disc.' + k)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
+            <div class="field${dDisc === 'item' ? ' hidden' : ''}" id="eDiscValWrap"><label for="eDiscVal">${t('o.discValue')}</label><input id="eDiscVal" inputmode="decimal" dir="ltr" value="${esc(dDisc === 'item' ? '' : orig.discountValue || oDiscount(orig) || '')}" placeholder="30" autocomplete="off"></div>
+            <div class="field${dDisc === 'item' ? '' : ' hidden'}" id="eDiscItemWrap"><label for="eDiscItem">${t('o.discItem')}</label><div class="select"><select id="eDiscItem"></select>${icon('chevDown')}</div></div>
           </div>
         </section>
         <section class="ed-sec"><h3>${t('products')}</h3>
@@ -480,23 +484,31 @@ PAGES.orders = view => {
     function calc() {
       const subtotal = r3(d.items.reduce((s, it) => s + (Number(it.quantity) || 0) * (Number(it.price) || 0), 0));
       const type = $('#eDiscType', dr).value, val = Number(toLatin($('#eDiscVal', dr).value)) || 0;
-      const want = type === 'percent' ? r3(subtotal * val / 100) : type === 'fixed' ? r3(val) : 0;
+      const free = type === 'item' && d.items.includes(d.free) ? d.free : null;
+      const want = type === 'percent' ? r3(subtotal * val / 100) : type === 'fixed' ? r3(val) : free ? r3((Number(free.quantity) || 0) * (Number(free.price) || 0)) : 0;
       // A discount can't make the invoice negative
-      const discount = Math.min(Math.max(want, 0), subtotal), net = Math.max(subtotal - discount, 0);
+      const discount = Math.min(Math.max(want, 0), subtotal), net = r3(Math.max(subtotal - discount, 0));
       const fee = Number($('#eFee', dr).value) || 0;
-      return { subtotal, discount, net, fee, total: r3(net + fee), type, val };
+      return { subtotal, discount, net, fee, total: r3(net + fee), type, val: type === 'item' ? discount : val, free };
     }
     function paintTotals() {
       const c = calc();
       $('#eTot', dr).innerHTML = `<div><span>${t('o.beforeDisc')}</span><b>${fmtMoney(c.subtotal)}</b></div>${c.discount > 0 ? `<div class="neg"><span>${t('o.discount')}</span><b>-${fmtMoney(c.discount)}</b></div>` : ''}${c.fee > 0 ? `<div><span>${t('o.fee')}</span><b>${fmtMoney(c.fee)}</b></div>` : ''}<div class="grand"><span>${t('o.grand')}</span><b>${fmtMoney(c.total)}</b></div>`;
     }
+    const lineTot = it => { const g = fmtMoney(r3(it.quantity * it.price)); return it === d.free && $('#eDiscType', dr).value === 'item' ? `<span class="cell-2"><s class="muted">${g}</s><b>${fmtMoney(0)}</b></span>` : g; };
+    function paintDiscItem() {
+      const sel = $('#eDiscItem', dr); if (!d.items.includes(d.free)) d.free = null;
+      sel.innerHTML = `<option value="">${esc(t('o.pickDiscItem'))}</option>` + d.items.map((it, i) => `<option value="${i}">${esc(it.productName)} — ${esc(moneyPlain(r3(it.quantity * it.price)))}</option>`).join('');
+      sel.value = d.free ? String(d.items.indexOf(d.free)) : '';
+    }
     function paintLines() {
+      paintDiscItem();
       $('#eLines', dr).innerHTML = d.items.length ? `<div class="ed-line ed-head"><span>${t('o.product')}</span><span>${t('c.qty')}</span><span>${t('o.unit')}</span><span>${t('o.price')}</span><span>${t('c.total')}</span><span></span></div>` + d.items.map((it, i) => `
         <div class="ed-line" data-i="${i}"><span class="cell-2"><b>${esc(it.productName)}</b>${it.productNameEn ? `<small>${esc(it.productNameEn)}</small>` : ''}</span>
           <input data-f="quantity" type="number" min="0.001" step="0.001" dir="ltr" value="${esc(it.quantity)}" aria-label="${t('c.qty')}">
           <input data-f="unit" value="${esc(it.unit || 'حبة')}" aria-label="${t('o.unit')}">
           <input data-f="price" type="number" min="0" step="0.001" dir="ltr" value="${esc(it.price)}" aria-label="${t('o.price')}">
-          <b class="num" data-tot>${fmtMoney(r3(it.quantity * it.price))}</b>
+          <b class="num" data-tot>${lineTot(it)}</b>
           <button type="button" class="chip-x" data-rm aria-label="${t('delete')}">${icon('x')}</button>
           <textarea data-f="notes" rows="1" placeholder="${t('o.itemNote')}">${esc(it.notes || '')}</textarea></div>`).join('')
         : `<p class="muted pc-hint">${icon('info')}${t('o.noItems')}</p>`;
@@ -507,14 +519,19 @@ PAGES.orders = view => {
       const f = e.target.dataset.f, line = e.target.closest('.ed-line[data-i]');
       if (f && line) {
         const it = d.items[+line.dataset.i];
-        if (f === 'quantity' || f === 'price') { it[f] = Number(e.target.value) || 0; if (f === 'quantity') it.qty = it.quantity; $('[data-tot]', line).innerHTML = fmtMoney(r3(it.quantity * it.price)); paintTotals(); }
+        if (f === 'quantity' || f === 'price') { it[f] = Number(e.target.value) || 0; if (f === 'quantity') it.qty = it.quantity; $('[data-tot]', line).innerHTML = lineTot(it); paintTotals(); }
         else it[f] = e.target.value;
         return;
       }
       if (['eFee', 'eDiscVal', 'eDiscType'].includes(e.target.id)) paintTotals();
       if (e.target.id === 'eQ') search(e.target.value);
     };
-    $('#eDiscType', dr).addEventListener('change', paintTotals);
+    $('#eDiscType', dr).addEventListener('change', e => {
+      const item = e.target.value === 'item';
+      $('#eDiscValWrap', dr).classList.toggle('hidden', item); $('#eDiscItemWrap', dr).classList.toggle('hidden', !item);
+      paintLines();
+    });
+    $('#eDiscItem', dr).addEventListener('change', e => { d.free = e.target.value === '' ? null : d.items[+e.target.value] || null; paintLines(); });
     $('#eDefer', dr).addEventListener('change', e => $('#eDeferWrap', dr).classList.toggle('hidden', !e.target.checked));
     dr.onclick = e => {
       const rm = e.target.closest('[data-rm]');
@@ -553,10 +570,14 @@ PAGES.orders = view => {
       e && e.preventDefault();
       if (saving) return;
       $('#eErr', dr).textContent = '';
+      const c0 = calc();
+      if (c0.type === 'item' && !c0.free) { $('#eErr', dr).textContent = t('o.pickDiscItem'); return; }
       const items = d.items.filter(it => Number(it.quantity) > 0).map(it => {
         const quantity = Number(it.quantity), price = Number(it.price || 0), total = r3(quantity * price);
         const nm = it.productName || it.name || it.productId || '-';
-        return clean({ ...it, productName: nm, productNameEn: it.productNameEn || '', name: nm, quantity, qty: quantity, price, unit: it.unit || 'حبة', grossTotal: total, total });
+        const { freeItem, itemDiscount, ...rest } = it;
+        const free = it === c0.free;
+        return clean({ ...rest, productName: nm, productNameEn: it.productNameEn || '', name: nm, quantity, qty: quantity, price, unit: it.unit || 'حبة', grossTotal: total, total: free ? 0 : total, ...(free ? { freeItem: true, itemDiscount: total } : {}) });
       });
       if (!items.length) { $('#eErr', dr).textContent = t('o.emptyCart'); return; }
       const deferOn = $('#eDefer', dr).checked, deferDate = $('#eDeferDate', dr).value;
