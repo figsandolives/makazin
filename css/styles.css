@@ -2140,8 +2140,12 @@ section.kd-chips .kd-chip b { font-size: 1.3rem; }
 /* ---------- Production notes: a thread from the voucher number to the margin ---------- */
 .note-host { position: relative; }
 .note-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
-.note-pin { position: absolute; inset-inline-start: calc(var(--out, 32px) * -1); top: 0; height: 30px; margin-top: -15px; width: calc(var(--len) + var(--out, 32px));
-  display: flex; align-items: center; flex-direction: row-reverse; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto; color: var(--warning, #F59E0B); }
+.note-pin { position: absolute; inset-inline-start: calc(var(--at, 0px) - var(--out, 32px)); top: 0; height: 30px; margin-top: -15px; width: calc(var(--len) + var(--out, 32px));
+  display: flex; align-items: center; flex-direction: row-reverse; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: none; color: var(--warning, #F59E0B); }
+/* Only the bubble takes clicks: the thread crosses the row's checkbox */
+.note-pin .note-bub { pointer-events: auto; }
+.note-pin.corner { width: 30px; }
+.note-pin.corner .note-line { display: none; }
 .note-line { flex: 1; height: 0; border-top: 2px dashed color-mix(in srgb, currentColor 75%, transparent); transform-origin: var(--from, left) center; }
 [dir="ltr"] .note-line { --from: right; }
 .note-bub { position: relative; flex: none; width: 30px; height: 30px; border-radius: 10px 10px 10px 3px; display: grid; place-items: center;

@@ -30,7 +30,7 @@ PAGES['delivery-fees'] = view => {
         <label class="search-field">${icon('search')}<input type="search" id="dpQ" placeholder="${t('dp.searchPh')}" value="${esc(st.q)}" autocomplete="off"></label>
         <span class="tb-spacer"></span><span class="muted dp-dirty-n" id="dpDirty"></span></div>
       <div class="table-wrap"><table class="dt it-table dp-table">
-        <thead><tr><th>${t('dp.area')}</th><th>${t('dp.price')}</th><th>${t('dp.source')}</th></tr></thead>
+        <thead><tr><th>${t('dp.area')}</th><th>${t('dp.price')}</th><th>${t('dp.source')}</th><th class="act-col"></th></tr></thead>
         <tbody id="dpBody"></tbody></table></div>
       <footer class="dp-foot"><button class="btn btn-primary" data-dp="save">${icon('check')}<span>${t('dp.save')}</span></button></footer>
     </section>`;
@@ -81,7 +81,7 @@ PAGES['delivery-fees'] = view => {
   function draw() {
     const body = $('#dpBody', view); if (!body) return;
     placeThumb($('#dpSeg', view));
-    if (!LIVE.loaded(PATHS)) { setHtml(body, skeletonRows(8, 3)); if (first) setKpis($('#dpK', view), skeletonKpis(3), true); return; }
+    if (!LIVE.loaded(PATHS)) { setHtml(body, skeletonRows(8, 4)); if (first) setKpis($('#dpK', view), skeletonKpis(3), true); return; }
     const list = rows(), known = list.filter(r => r.value !== null).length;
     setKpis($('#dpK', view), [
       kpiCard({ label: t('dp.kAreas'), value: list.length, ic: 'pin', tone: 'c1' }),
@@ -92,11 +92,12 @@ PAGES['delivery-fees'] = view => {
     if (edits.size && !first && $$('tr[data-area]', body).length) { marks(); return; }
     const q = normQ(st.q);
     const shown = list.filter(r => !q || normQ(r.area).includes(q));
-    setHtml(body, shown.length ? shown.map((r, i) => `<tr data-area="${esc(r.area)}" class="${first ? 'row-in' : ''}" style="--r:${Math.min(i, 20)}">
+    setHtml(body, shown.length ? shown.map((r, i) => `<tr data-area="${esc(r.area)}" data-note-id="${esc(`${st.group}~${r.area}`)}" class="${first ? 'row-in' : ''}" style="--r:${Math.min(i, 20)}">
         <td data-label="${t('dp.area')}"><b>${esc(r.area)}</b>${r.extra ? ` <span class="pk-type">${t('dp.fromCashier')}</span>` : ''}</td>
         <td data-label="${t('dp.price')}"><div class="dp-in"><input class="mono" dir="ltr" inputmode="decimal" autocomplete="off" value="${esc(edits.has(r.area) ? edits.get(r.area) : fmt(r.value))}" placeholder="${t('dp.pricePh')}" aria-label="${esc(r.area)}"><span>${t('currency')}</span></div></td>
-        <td data-label="${t('dp.source')}"><span class="badge tone-${{ saved: 'success', invoices: 'info', unknown: 'neutral' }[r.source]}"><i></i>${t('dp.s_' + r.source)}</span></td></tr>`).join('')
-      : `<tr class="empty"><td colspan="3"><div class="empty-state">${icon('search')}<b>${t('emptyTitle')}</b><small>${t('emptySub')}</small></div></td></tr>`);
+        <td data-label="${t('dp.source')}"><span class="badge tone-${{ saved: 'success', invoices: 'info', unknown: 'neutral' }[r.source]}"><i></i>${t('dp.s_' + r.source)}</span></td>
+        <td class="act-col"><div class="row-acts">${rowMenuBtn()}</div></td></tr>`).join('')
+      : `<tr class="empty"><td colspan="4"><div class="empty-state">${icon('search')}<b>${t('emptyTitle')}</b><small>${t('emptySub')}</small></div></td></tr>`);
     first = false;
     marks();
   }

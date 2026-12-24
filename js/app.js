@@ -345,6 +345,9 @@ function openRowMenu(btn) {
   closeRowMenu();
   if (same) return;
   const srcs = [...btn.parentElement.children].filter(b => b !== btn && b.matches('button'));
+  // Every record can carry a note (notes.js): above the red actions
+  const redAt = srcs.findIndex(b => b.classList.contains('danger') || b.classList.contains('btn-reject'));
+  srcs.splice(redAt < 0 ? srcs.length : redAt, 0, ...NOTES.actions(btn));
   if (!srcs.length) return;
   const el = document.createElement('div');
   el.className = 'rmenu'; el.setAttribute('role', 'menu');
@@ -375,7 +378,7 @@ function openRowMenu(btn) {
     const it = e.target.closest('.rm-item'); if (!it || it.disabled) return;
     const src = srcs[+it.dataset.i];
     closeRowMenu();
-    if (src && src.isConnected) src.click();
+    if (src && (src.isConnected || src._menuOnly)) src.click();
   });
   const first = el.querySelector('.rm-item:not([disabled])');
   first && first.focus({ preventScroll: true });
@@ -747,6 +750,8 @@ function renderPage() {
   fresh.className = 'view page-enter';
   const custom = PAGES[S.route];
   S.cleanup = custom ? custom(fresh) || null : (pageGeneric(fresh, S.route), null);
+  const leave = S.cleanup, unNote = NOTES.mount(fresh);
+  S.cleanup = () => { unNote(); leave && leave(); };
   stagger(fresh);
   countUp(fresh);
   document.title = `${t(S.route)} | ${t('brand')}`;

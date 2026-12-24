@@ -39,8 +39,17 @@ const stockKey = (type, id, branch) => `${itemPath(type, id)}/stockByBranch/${br
 const ivQtySum = r => ivItems(r).reduce((s, it) => s + it.qty, 0);
 const inLast30 = r => (r.createdAt || 0) >= Date.now() - 30 * 86400000;
 const typeLabel = type => t(type === 'product' ? 'products' : 'stock-materials');
-const branchOpts = (val, { exclude, first = t('iv.chooseBranch') } = {}) =>
-  `<option value="">${esc(first)}</option>` + Object.entries(LIVE.cache.branches || {}).filter(([id]) => id !== exclude)
+/* Places goods are transferred to and from besides the saved branches. Until one is a branch (same id or
+   same name on the branches page) the transfer form offers it anyway, and the first transfer that
+   uses it saves it as a branch, so its stock shows on every page. */
+const TRANSFER_PLACES = ['rawda', 'qout_market'];
+const newPlaces = () => {
+  const saved = LIVE.cache.branches || {}, names = new Set(Object.values(saved).flatMap(b => (b ? [b.nameAr, b.name] : [])).filter(Boolean).map(n => normQ(n)));
+  return Object.fromEntries(TRANSFER_PLACES.filter(id => !saved[id] && !names.has(normQ(OLD_BRANCH[id][0])))
+    .map(id => [id, { nameAr: OLD_BRANCH[id][0], nameEn: OLD_BRANCH[id][1], address: '', isMain: false }]));
+};
+const branchOpts = (val, { exclude, places, first = t('iv.chooseBranch') } = {}) =>
+  `<option value="">${esc(first)}</option>` + Object.entries({ ...(LIVE.cache.branches || {}), ...(places ? newPlaces() : {}) }).filter(([id]) => id !== exclude)
     .map(([id, b]) => `<option value="${esc(id)}" ${val === id ? 'selected' : ''}>${esc(nameOf(b) || id)}</option>`).join('');
 const staffName = s => (s ? nameOf(s) || s.name || s.code || '' : '');
 const ivStaffLabel = r => staffName((LIVE.cache.productionStaff || {})[r.productionStaffId]) || r.productionStaffName || '-';
@@ -348,7 +357,7 @@ function voucherPage(view, cfg) {
         const cur = serverRec();
         if (d.editingId && !cur) { toast(t('sr.goneElsewhere'), { tone: 'danger', ic: 'alert' }); return; }
         const base = cfg.build(d, cur);
-        const up = {};
+        const up = cfg.extra ? cfg.extra(d) : {};
         let printRec, num;
         if (d.editingId) {
           const next = { ...cur, ...base, items };
@@ -650,19 +659,20 @@ PAGES.transfers = view => voucherPage(view, {
   needBranchFirst: true,
   fields: d => `
     <div class="field"><label for="fRecv">${t('iv.tr.receiver')}</label><input id="fRecv" value="${esc(d.receiver)}" autocomplete="off" dir="auto"></div>
-    <div class="field"><label for="fFrom">${t('iv.fromBranch')} <em>*</em></label><div class="select"><select id="fFrom">${branchOpts(d.from)}</select>${icon('chevDown')}</div><small class="err"></small></div>
-    <div class="field"><label for="fTo">${t('iv.toBranch')} <em>*</em></label><div class="select"><select id="fTo">${branchOpts(d.to, { exclude: d.from })}</select>${icon('chevDown')}</div><small class="err"></small></div>`,
+    <div class="field"><label for="fFrom">${t('iv.fromBranch')} <em>*</em></label><div class="select"><select id="fFrom">${branchOpts(d.from, { places: true })}</select>${icon('chevDown')}</div><small class="err"></small></div>
+    <div class="field"><label for="fTo">${t('iv.toBranch')} <em>*</em></label><div class="select"><select id="fTo">${branchOpts(d.to, { exclude: d.from, places: true })}</select>${icon('chevDown')}</div><small class="err"></small></div>`,
   bind: (dr, d, redraw) => {
     $('#fRecv', dr).addEventListener('input', e => { d.receiver = e.target.value; });
     $('#fFrom', dr).addEventListener('change', e => {
       d.from = e.target.value;
       if (d.to === d.from) d.to = '';
-      $('#fTo', dr).innerHTML = branchOpts(d.to, { exclude: d.from });
+      $('#fTo', dr).innerHTML = branchOpts(d.to, { exclude: d.from, places: true });
       redraw();
     });
     $('#fTo', dr).addEventListener('change', e => { d.to = e.target.value; redraw(); });
   },
   validate: d => [...(!d.from ? [['#fFrom', t('required')]] : []), ...(!d.to ? [['#fTo', t('required')]] : d.to === d.from ? [['#fTo', t('iv.tr.same')]] : [])],
+  extra: d => { const fresh = newPlaces(); return Object.fromEntries([d.from, d.to].filter(id => fresh[id]).map(id => [`branches/${id}`, fresh[id]])); },
   build: d => ({ fromBranchId: d.from, toBranchId: d.to, receiverName: d.receiver || '' }),
   allocFrom: d => d.from,
   moves: r => mergeMoves(movesAt(r, r.fromBranchId || mainBranch(), -1), movesAt(r, r.toBranchId, 1)),

@@ -7,7 +7,7 @@ const nameOf = o => (!o ? '' : S.lang === 'en' ? (o.nameEn || o.name || o.nameAr
 const items$ = list => (!list ? [] : Array.isArray(list) ? list.filter(Boolean) : Object.values(list));
 const itemType = it => it.itemType || it.type || 'product';
 const unitName = id => nameOf(LIVE.cache.units && LIVE.cache.units[id]);
-const OLD_BRANCH = { main: ['الفرع الرئيسي', 'Main Branch'], yarmouk: ['اليرموك', 'Yarmouk'], abu_hasaniya: ['أبو الحصانية', 'Abu Al-Hasaniya'], main_warehouse: ['المخزن الرئيسي', 'Main Warehouse'] };
+const OLD_BRANCH = { main: ['الفرع الرئيسي', 'Main Branch'], yarmouk: ['اليرموك', 'Yarmouk'], abu_hasaniya: ['أبو الحصانية', 'Abu Al-Hasaniya'], main_warehouse: ['المخزن الرئيسي', 'Main Warehouse'], rawda: ['الروضة', 'Al Rawda'], qout_market: ['معرض سوق قوت', 'Qout Market Exhibition'] };
 function branchLabel(id) {
   if (!id) return '-';
   const n = nameOf(LIVE.cache.branches && LIVE.cache.branches[id]);
