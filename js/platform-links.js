@@ -66,38 +66,50 @@ function plSuggest() {
   const score = (words, price, e) => sim(words, e.w) + (e.type === 'product' && e.price && Math.abs(e.price - price) < 0.011 ? 0.12 : 0);
   PL.vars.forEach(v => { v.words = plWords([v.name, ...v.optionNames].join(' ')); v.sold = 0; v.seen = new Map(); });
   Object.values(OO.rows).forEach(o => { if (!oCancelled(o)) items$(o.items).forEach(it => { const v = it && plVariantOf(it); if (v) v.sold += Number(it.quantity) || 0; }); });
-  // Each voucher's lines are paired with its invoice's items, the best pair first
-  const online = onlineNoIdx();
+  // What past order vouchers really gave out: every voucher line is shared between the items of its invoice by name, price
+  // and quantity, then again by what the other vouchers say, until the pairs settle
+  const online = onlineNoIdx(), docs = [];
   Object.values(LIVE.cache.stockIssue || {}).forEach(r => {
     if (!r || r.issueType !== 'order' || r.invoiceSource === 'cashier') return;
     const no = issueNo(r.invoiceNumber || ''), x = no && issuePick(r.invoiceNumber, Number(r.createdAt) || 0, [], online.get(no.num) || []);
     if (!x || !x.order || x.gap > ISSUE_NEAR) return;
-    const pairs = [];
-    items$(x.order.items).forEach(it => { const v = it && plVariantOf(it); if (!v) return; ivItems(r).forEach(l => { const e = byK.get(`${l.itemType}:${l.itemId}`); if (!e) return; const s = score(v.words, Number(it.unitPrice) || 0, e) + (l.qty === Number(it.quantity) ? 0.05 : 0); if (s > 0.2) pairs.push([s, v, e.k]); }); });
-    const used = new Set();
-    pairs.sort((a, b) => b[0] - a[0]).forEach(([, v, k]) => { if (used.has(v.key) || used.has(k)) return; used.add(v.key); used.add(k); v.seen.set(k, (v.seen.get(k) || 0) + 1); });
+    const vs = new Map(); let lost = 0;
+    items$(x.order.items).forEach(it => { const v = plVariantOf(it); if (v) vs.set(v, (vs.get(v) || 0) + (Number(it.quantity) || 0)); else lost++; });
+    const ls = ivItems(r).map(l => ({ k: `${l.itemType}:${l.itemId}`, qty: l.qty })).filter(l => byK.has(l.k));
+    if (vs.size && ls.length) docs.push({ vs: [...vs], ls, lost });
   });
+  const like = new Map(), likeOf = (v, k) => { const c = `${v.key}#${k}`; if (!like.has(c)) like.set(c, score(v.words, v.price, byK.get(k)) ** 2 + 0.002); return like.get(c); };
+  for (let round = 0, share = null; round < 12; round++) {
+    PL.vars.forEach(v => { v.seen = new Map(); });
+    docs.forEach(d => d.ls.forEach(l => {
+      const w = d.vs.map(([v, q]) => likeOf(v, l.k) * (share ? ((share.get(v) || new Map()).get(l.k) || 0) + 0.01 : 1) * (q === l.qty ? 1.3 : 1));
+      const all = w.reduce((x, y) => x + y, d.lost ? 0.0115 : 0.0015);
+      d.vs.forEach(([v], i) => v.seen.set(l.k, (v.seen.get(l.k) || 0) + w[i] / all));
+    }));
+    share = new Map(PL.vars.filter(v => v.seen.size).map(v => { const n = [...v.seen.values()].reduce((x, y) => x + y, 0.5); return [v, new Map([...v.seen].map(([k, c]) => [k, c / n]))]; }));
+  }
   PL.vars.forEach(v => {
     const pool = new Set(); v.words.forEach(w => (byWord.get(w) || []).forEach(e => pool.add(e)));
     const near = [...pool].map(e => [score(v.words, v.price, e), e]).sort((a, b) => b[0] - a[0]).slice(0, 8);
     const same = v.options.length ? [] : [...new Set([...(exact.get(plText(v.name)) || []), ...(exact.get(plText(v.nameEn)) || [])])];
-    const seen = [...v.seen].sort((a, b) => b[1] - a[1]), total = seen.reduce((s, x) => s + x[1], 0);
+    const seen = [...v.seen].filter(x => x[1] > 0.5).sort((a, b) => b[1] - a[1]).map(([k, n]) => ({ e: byK.get(k), n: Math.round(n) || 1 })), total = seen.reduce((s, x) => s + x.n, 0);
     const top = near[0], gap = top ? top[0] - (near[1] ? near[1][0] : 0) : 0;
+    const given = seen[0], close = given ? score(v.words, v.price, given.e) : 0, off = e => e.type === 'product' && Math.abs(e.price - v.price) > 0.011;
+    // Given out again and again for this item; a different price needs more vouchers and a similar name
+    const often = given && (off(given.e) ? given.n >= 4 && given.n / total >= 0.8 && close >= 0.25 : given.n >= 2 && given.n / total >= 0.7 && close >= 0.25);
+    const named = same.length === 1 ? same[0] : top && top[0] >= 0.75 && gap >= 0.08 ? top[1] : null;
     let pick = null, level = 1, why = '';
-    if (same.length === 1) { pick = same[0]; level = 3; why = 'name'; }
-    else if (seen.length && seen[0][1] >= 2 && seen[0][1] / total >= 0.7) { pick = byK.get(seen[0][0]); level = 3; why = 'voucher'; }
-    else if (top && top[0] >= 0.75 && gap >= 0.08) { pick = top[1]; level = 3; why = 'close'; }
-    else if (seen.length) { pick = byK.get(seen[0][0]); level = 2; why = 'voucher'; }
+    if (often) { pick = given.e; level = named && named !== pick ? 2 : 3; why = 'voucher'; }
+    else if (named) { pick = named; level = (given && given.n >= 2 && given.e !== named) || (same.length !== 1 && off(named)) ? 2 : 3; why = given && given.e === named ? 'voucher' : same.length === 1 ? 'name' : 'close'; }
+    else if (given && (given.n >= 2 || close >= 0.35)) { pick = given.e; level = 2; why = 'voucher'; }
     else if (top && top[0] >= 0.5) { pick = top[1]; level = 2; why = 'close'; }
-    // A different price can mean another size or pack: never strong, whatever else agrees
-    if (pick && level === 3 && why !== 'name' && pick.type === 'product' && Math.abs(pick.price - v.price) > 0.011) level = 2;
-    v.sug = pick ? { e: pick, level, why, n: seen.length ? seen[0][1] : 0 } : null;
-    v.near = [...new Set([...(pick ? [pick] : []), ...seen.map(s => byK.get(s[0])), ...near.map(n => n[1])])].filter(Boolean).slice(0, 8);
+    v.sug = pick ? { e: pick, level, why, n: why === 'voucher' ? given.n : 0, often: !!often } : null;
+    v.near = [...new Set([...(pick ? [pick] : []), ...seen.map(x => x.e), ...near.map(n => n[1])])].filter(Boolean).slice(0, 8);
   });
   // One warehouse item suggested for two platform items: someone has to look at both
   const uses = new Map();
   PL.vars.forEach(v => { if (v.sug && !v.skip) uses.set(v.sug.e.k, (uses.get(v.sug.e.k) || 0) + 1); });
-  PL.vars.forEach(v => { if (v.sug && v.sug.level === 3 && uses.get(v.sug.e.k) > 1) v.sug.level = 2; });
+  PL.vars.forEach(v => { if (v.sug && v.sug.level === 3 && !(v.sug.often && v.sug.n >= 4) && uses.get(v.sug.e.k) > 1) v.sug.level = 2; });
 }
 
 PAGES['platform-links'] = view => {
