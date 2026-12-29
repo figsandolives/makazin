@@ -322,6 +322,11 @@ function voucherPage(view, cfg) {
       const errs = $('#fItemsErr', dr); errs.textContent = '';
       $$('.field.invalid', dr).forEach(f => { f.classList.remove('invalid'); const er = $('.err', f); if (er) er.textContent = ''; });
       let bad = false;
+      if (cfg.prepare) {
+        const b = $('#fSave', dr); saving = true; b.classList.add('loading');
+        try { await cfg.prepare(d); } finally { saving = false; b.classList.remove('loading'); }
+        if (!dr.isConnected || !$('#drawer').classList.contains('open')) return; // closed while checking
+      }
       (cfg.validate(d) || []).forEach(([sel, msg]) => { const f = $(sel, dr) && $(sel, dr).closest('.field'); if (f) { f.classList.add('invalid'); $('.err', f).textContent = msg; } bad = true; });
       if (!d.items.length) { errs.textContent = t('pu.needItems'); bad = true; }
       else if (d.items.some(it => (cfg.mode === 'set' ? it.qty === '' || it.qty == null || !(Number(it.qty) >= 0) : !(Number(it.qty) > 0)))) { errs.textContent = t(cfg.mode === 'set' ? 'iv.needCounted' : 'pu.needQty'); bad = true; }
@@ -529,8 +534,27 @@ const kpiAll = (rows, label) => kpiCard({ label, value: rows.length, ic: 'clipch
    صرف — take-out vouchers (order / production / for use)
    ===================================================================== */
 const ISSUE_TYPES = ['order', 'production', 'use'];
-// Production and for-use vouchers take stock out now; order vouchers are deducted by the invoice.
-const issueDeducts = type => type === 'production' || type === 'use';
+// Production and for-use vouchers take stock out. An order voucher takes it only for an online invoice:
+// a cashier invoice already took its stock when it was made, a platform invoice never does.
+// Order vouchers saved before the invoice was checked have no invoiceSource and still take nothing.
+const issueDeducts = r => r.issueType === 'production' || r.issueType === 'use' || (r.issueType === 'order' && r.invoiceSource === 'online');
+/* Finds the invoice an order voucher names: {state: ok|missing|cancelled|offline, source, number, order}.
+   An online number may be typed without its letter (13101 = W13101) unless a cashier invoice has that number. */
+async function issueInvoice(raw, fresh) {
+  const no = icNo(raw).toUpperCase().replace(/^#/, ''), digits = /^\d+$/.test(no);
+  const variants = digits ? [...new Set([no, Number(no), ...[3, 4, 5, 6].map(n => no.padStart(n, '0'))])] : [no];
+  const sales = (await Promise.all(['invoiceNumber', 'orderNumber'].map(child => LIVE.findAll('orders', child, variants)))).flat();
+  const findOnline = () => Object.values(OO.rows).filter(o => { const id = String(o.orderId).toUpperCase(); return id === no || (digits && id.replace(/^[A-Z]+/, '') === no); });
+  const load = async () => { while (OO.busy) await new Promise(r => setTimeout(r, 100)); await refreshOnline(); };
+  if (fresh || !OO.loaded || OO.error || (!sales.length && !findOnline().length)) await load();
+  const pickLive = list => list.filter(o => !oCancelled(o)).sort((a, b) => oTime(b) - oTime(a))[0];
+  const sale = pickLive(sales), online = pickLive(findOnline());
+  if (sale) return { state: 'ok', source: 'cashier', number: String(raw).trim(), order: sale, also: online ? String(online.orderId) : '' };
+  // Without the platform's list an online invoice can be neither confirmed nor ruled out
+  if (OO.error) return { state: 'offline' };
+  if (online) return { state: 'ok', source: 'online', number: String(online.orderId), order: online };
+  return { state: sales.length || findOnline().length ? 'cancelled' : 'missing' };
+}
 const issueEmployees = () => [
   ...Object.entries(LIVE.cache.cashiers || {}).map(([id, c]) => [id, nameOf(c) || c.code || id]),
   ...Object.entries(LIVE.cache.issueEmployees || {}).map(([id, e]) => [`emp:${id}`, nameOf(e) || id])
@@ -560,7 +584,7 @@ function issueDetails(r) {
   openLayer('#drawer');
 }
 const issueMeta = r => [[t('iv.is.type'), issueTypeLabel(r.issueType)], [t('c.branch'), branchLabel(r.branchId)], [t('iv.is.employee'), issueEmpLabel(r)],
-  ...(r.issueType === 'order' || r.invoiceNumber ? [[t('iv.is.invoice'), r.invoiceNumber || '-']] : [])];
+  ...(r.issueType === 'order' || r.invoiceNumber ? [[t('iv.is.invoice'), r.invoiceNumber ? `${r.invoiceNumber}${r.invoiceSource ? ` · ${t(`iv.is.src.${r.invoiceSource}`)}` : ''}` : '-']] : [])];
 
 PAGES.issue = view => voucherPage(view, {
   p: 'is', route: 'issue', path: 'stockIssue', numKey: 'issueNumber', counter: 'meta/issueCounter', ic: 'out', needsMain: true,
@@ -575,7 +599,7 @@ PAGES.issue = view => voucherPage(view, {
     { h: t('iv.is.type'), cell: r => `<span class="badge tone-${{ order: 'info', production: 'accent', use: 'warning' }[r.issueType] || 'info'}"><i></i>${issueTypeLabel(r.issueType)}</span>` },
     { h: t('c.date'), cell: r => `<span class="cell-2"><span class="date">${fmtDateTime(r.createdAt)}</span>${r.storekeeperName ? `<small>${esc(r.storekeeperName)}</small>` : ''}</span>` },
     { h: t('iv.is.employee'), cell: r => esc(issueEmpLabel(r)) },
-    { h: t('iv.is.invoice'), cell: r => (r.invoiceNumber ? `<span class="mono">${esc(r.invoiceNumber)}</span>` : '<span class="muted">—</span>') },
+    { h: t('iv.is.invoice'), cell: r => (r.invoiceNumber ? `<span class="cell-2"><span class="mono">${esc(r.invoiceNumber)}</span>${r.invoiceSource ? `<small>${t(`iv.is.src.${r.invoiceSource}`)}</small>` : ''}</span>` : '<span class="muted">—</span>') },
     { h: t('c.items'), cell: (r, x) => `<span class="cell-2 items-cell"><b>${x.items.length} ${t('pu.itemsWord')}</b><small>${esc(x.items.slice(0, 2).map(liveItemName).join('، '))}${x.items.length > 2 ? '…' : ''}</small></span>` }
   ],
   kpis: rows => {
@@ -583,21 +607,52 @@ PAGES.issue = view => voucherPage(view, {
     return [kpiCard({ label: t('iv.is.k30'), value: r30.length, ic: 'out', tone: 'c1', drill: 'v30' }),
       ...ISSUE_TYPES.map((ty, i) => kpiCard({ label: `${issueTypeLabel(ty)} (${t('iv.days30')})`, value: r30.filter(x => (x.r.issueType || 'order') === ty).length, ic: ['receipt', 'factory', 'box'][i], tone: ['c2', 'c4', 'c3'][i], drill: `v30:issueType=${ty}` }))];
   },
-  init: (r, main) => ({ type: r ? r.issueType || 'order' : 'order', cashierId: r ? r.cashierId || '' : '', invoiceNumber: r ? r.invoiceNumber || '' : '', branchId: (r && r.branchId) || main }),
+  init: (r, main) => ({ type: r ? r.issueType || 'order' : 'order', cashierId: r ? r.cashierId || '' : '', invoiceNumber: r ? r.invoiceNumber || '' : '', branchId: (r && r.branchId) || main,
+    // An edit that keeps the invoice keeps how it was saved; `old` = saved before invoices were checked
+    invoiceSource: (r && r.invoiceSource) || null, savedNo: r && r.issueType === 'order' ? String(r.invoiceNumber || '') : null, savedSource: (r && r.invoiceSource) || null,
+    old: !!(r && r.issueType === 'order' && !r.invoiceSource), inv: null }),
   stockBranch: d => d.branchId,
-  locMode: d => (issueDeducts(d.type) && d.branchId === mainBranch() ? 'out' : null),
+  locMode: d => (issueDeducts({ issueType: d.type, invoiceSource: d.invoiceSource }) && d.branchId === mainBranch() ? 'out' : null),
   fields: d => `
     <div class="field"><label for="fType">${t('iv.is.type')}</label><div class="select"><select id="fType">${ISSUE_TYPES.map(x => `<option value="${x}" ${d.type === x ? 'selected' : ''}>${issueTypeLabel(x)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
     <div class="field" data-for="emp"><label for="fEmp">${t('iv.is.employee')} <em>*</em></label>
       <div class="iv-inline"><div class="select"><select id="fEmp"></select>${icon('chevDown')}</div><button type="button" class="btn-icon" id="fEditEmp" aria-label="${t('iv.is.editEmployee')}" data-tip="${t('iv.is.editEmployee')}" data-tip-always>${icon('pencil')}</button><button type="button" class="btn-icon" id="fAddEmp" aria-label="${t('iv.is.addEmployee')}" data-tip="${t('iv.is.addEmployee')}" data-tip-always>${icon('plus')}</button></div><small class="err"></small></div>
-    <div class="field" data-for="inv"><label for="fInv">${t('iv.is.invoice')} <em>*</em></label><input id="fInv" value="${esc(d.invoiceNumber)}" autocomplete="off" inputmode="numeric"><small class="err"></small></div>`,
+    <div class="field" data-for="inv"><label for="fInv">${t('iv.is.invoice')} <em>*</em></label><input id="fInv" value="${esc(d.invoiceNumber)}" autocomplete="off"><small class="err"></small><p class="hint" id="fInvHint"></p></div>`,
   bind: (dr, d, redraw) => {
+    /* Look the invoice up as it is typed, and say what it is and whether this voucher takes stock */
+    let seq = 0, timer = 0;
+    const hint = txt => { $('#fInvHint', dr).textContent = txt; };
+    const showInv = () => {
+      const x = d.inv; if (!x || x.state !== 'ok') { hint(x ? t(`iv.is.inv.${x.state}`) : ''); return; }
+      const dup = x.source === 'online' ? Object.entries(LIVE.cache.stockIssue || {}).filter(([id, r]) => r && id !== d.editingId && r.issueType === 'order' && r.invoiceSource === 'online' && String(r.invoiceNumber) === x.number).map(([, r]) => `#${r.issueNumber ?? '-'}`) : [];
+      hint([`${t(`iv.is.src.${x.source}`)} #${x.number}`, x.order && x.order.customerName, d.old ? t('iv.is.inv.old') : t(`iv.is.inv.${x.source}`),
+        dup.length ? `${t('iv.is.inv.dup')} ${dup.join('، ')}` : '', x.also ? t('iv.is.inv.also').replace('{n}', x.also) : ''].filter(Boolean).join(' — '));
+    };
+    const kept = () => d.savedNo !== null && d.savedNo !== '' && d.invoiceNumber === d.savedNo;
+    d.check = async fresh => {
+      const mine = ++seq, no = d.invoiceNumber, was = d.invoiceSource;
+      clearTimeout(timer);
+      let inv = null;
+      if (d.type === 'order' && no) {
+        if (kept()) inv = { state: 'ok', source: d.savedSource, number: no };
+        else { hint(t('iv.is.inv.checking')); inv = await issueInvoice(no, fresh).catch(() => ({ state: 'offline' })); }
+      }
+      if (mine !== seq) return;
+      d.inv = inv && { ...inv, typed: no };
+      d.invoiceSource = inv && inv.state === 'ok' && !d.old ? inv.source : null;
+      if (inv && !inv.source && inv.state === 'ok') hint(t('iv.is.inv.old')); else if (fresh && inv && inv.state !== 'ok') hint(''); else showInv(); // on save the field's error says it
+      if (was !== d.invoiceSource) redraw();
+    };
     const show = () => { $('[data-for="inv"]', dr).hidden = d.type !== 'order'; $('#fEditEmp', dr).disabled = !issueEmpRec(d.cashierId); };
     const fillEmp = () => { $('#fEmp', dr).innerHTML = `<option value="">${t('iv.choose')}</option>` + issueEmployees().map(([id, n]) => `<option value="${esc(id)}" ${d.cashierId === id ? 'selected' : ''}>${esc(n)}</option>`).join(''); };
     fillEmp(); show();
-    $('#fType', dr).addEventListener('change', e => { d.type = e.target.value; show(); redraw(); });
+    $('#fType', dr).addEventListener('change', e => { d.type = e.target.value; show(); redraw(); d.check(); });
     $('#fEmp', dr).addEventListener('change', e => { d.cashierId = e.target.value; show(); });
-    $('#fInv', dr).addEventListener('input', e => { d.invoiceNumber = e.target.value.trim(); });
+    $('#fInv', dr).addEventListener('input', e => { 
+      d.invoiceNumber = e.target.value.trim(); d.inv = null; hint('');
+      clearTimeout(timer); timer = setTimeout(() => d.check(), 500);
+    });
+    if (d.invoiceNumber) d.check();
     // Every person has an Arabic and an English name; the list shows the one for the interface language
     const askNames = (title, cur = {}) => askValue({ title, ok: t('save'), icon: 'user',
       field: `<label for="eAr">${t('it.nameAr')}</label><input id="eAr" dir="rtl" autocomplete="off" value="${esc(cur.nameAr || cur.name || '')}"><label for="eEn" class="iv-lbl2">${t('it.nameEn')}</label><input id="eEn" dir="ltr" autocomplete="off" value="${esc(cur.nameEn || '')}">`,
@@ -622,13 +677,16 @@ PAGES.issue = view => voucherPage(view, {
       } catch (e) { toast(t('pm.saveFailed'), { tone: 'danger', ic: 'alert' }); }
     });
   },
+  prepare: d => d.check(true),
   validate: d => [
     ...(!d.cashierId ? [['#fEmp', t('required')]] : []),
-    ...(d.type === 'order' && !d.invoiceNumber ? [['#fInv', t('required')]] : [])
+    ...(d.type !== 'order' ? [] : !d.invoiceNumber ? [['#fInv', t('required')]]
+      : !d.inv || d.inv.typed !== d.invoiceNumber ? [['#fInv', t('iv.is.inv.checking')]]
+      : d.inv.state !== 'ok' ? [['#fInv', t(`iv.is.inv.${d.inv.state}`)]] : [])
   ],
-  build: d => ({ issueType: d.type, cashierId: d.cashierId, cashierName: issueEmployeeName(d.cashierId), invoiceNumber: d.type === 'order' ? d.invoiceNumber : null,
+  build: d => ({ issueType: d.type, cashierId: d.cashierId, cashierName: issueEmployeeName(d.cashierId), invoiceNumber: d.type === 'order' ? d.inv.number : null, invoiceSource: d.type === 'order' ? d.invoiceSource : null,
     productionStaffId: null, productionStaffName: null, branchId: d.branchId }),
-  moves: r => (issueDeducts(r.issueType) ? movesAt(r, r.branchId || mainBranch(), -1) : {}),
+  moves: r => (issueDeducts(r) ? movesAt(r, r.branchId || mainBranch(), -1) : {}),
   canDelete: rec => (issueLinked(rec.id) ? t('iv.is.linked') : null),
   subtitle: r => issueTypeLabel(r.issueType),
   meta: issueMeta,

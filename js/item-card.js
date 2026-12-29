@@ -77,19 +77,20 @@ function icRaw(entry, branchId) {
   const brName = b => branchLabel(b) || '-';
   const batchOf = it => (typeof batchNote === 'function' ? batchNote(it) : '');
 
-  // صرف: only "production" and "use" take stock; an "order" issue is already taken by its sale
+  // صرف: "production", "use" and online-invoice issues take stock; a cashier invoice's issue is already taken by its sale
   each('stockIssue', r => {
     if ((r.branchId || main) !== branchId) return;
     items$(r.items).filter(same).forEach(it => {
       let price = null;
-      if (r.issueType === 'order') {
+      const online = r.issueType === 'order' && r.invoiceSource === 'online';
+      if (r.issueType === 'order' && !online) {
         const candidates = icOrders().byNumber.get(icNo(r.invoiceNumber)) || [];
         const o = icPickSale(candidates.filter(x => !oCancelled(x)), { pid: id, br: branchId, ts: Number(r.createdAt || 0) });
         const ol = o && items$(o.items).find(l => type === 'product' && String(l.productId || l.itemId || l.id) === String(id));
         price = ol ? Number(ol.price || 0) : null;
       }
       add(r, 'issue', -lineQty(it), r.issueNumber, `${icTypeName('issue')} · ${issueTypeLabel(r.issueType)}`, r.createdAt,
-        { price, counts: issueDeducts(r.issueType), note: r.issueType === 'order' ? `${t('ic.forInvoice')} #${r.invoiceNumber || '-'} · ${t('ic.noStock')}` : '', batch: batchOf(it), link: r.issueType === 'order' ? icNo(r.invoiceNumber) : '' });
+        { price, counts: issueDeducts(r), note: online ? `${t('iv.is.src.online')} #${r.invoiceNumber || '-'}` : r.issueType === 'order' ? `${t('ic.forInvoice')} #${r.invoiceNumber || '-'} · ${t('ic.noStock')}` : '', batch: batchOf(it), link: r.issueType === 'order' && !online ? icNo(r.invoiceNumber) : '' });
     });
   });
   // The original movement is authoritative even when the invoice's items were edited.
