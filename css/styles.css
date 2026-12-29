@@ -2183,3 +2183,5 @@ section.kd-chips .kd-chip b { font-size: 1.3rem; }
 .oo-h-row span{color:var(--text-2, #64748b)}
 .oo-h-row s{color:var(--danger);opacity:.8}
 .oo-h-note{margin:2px 0 0;font-size:12.5px;color:var(--text-2, #64748b)}
+.link-btn { border: 0; background: none; padding: 2px 0; font: inherit; font-size: .74rem; color: var(--primary); text-align: start; text-decoration: underline; cursor: pointer; }
+.link-btn[hidden] { display: none; }

@@ -90,7 +90,7 @@ function icRaw(entry, branchId) {
         price = ol ? Number(ol.price || 0) : null;
       }
       add(r, 'issue', -lineQty(it), r.issueNumber, `${icTypeName('issue')} · ${issueTypeLabel(r.issueType)}`, r.createdAt,
-        { price, counts: issueDeducts(r), note: online ? `${t('iv.is.src.online')} #${r.invoiceNumber || '-'}` : r.issueType === 'order' ? `${t('ic.forInvoice')} #${r.invoiceNumber || '-'} · ${t('ic.noStock')}` : '', batch: batchOf(it), link: r.issueType === 'order' && !online ? icNo(r.invoiceNumber) : '' });
+        { price, counts: issueDeducts(r) && !it.noStock, note: online ? `${t('iv.is.src.online')} #${r.invoiceNumber || '-'}${it.noStock ? ` · ${t('iv.up.inCount')}` : ''}` : r.issueType === 'order' ? `${t('ic.forInvoice')} #${r.invoiceNumber || '-'} · ${t('ic.noStock')}` : '', batch: batchOf(it), link: r.issueType === 'order' && !online ? icNo(r.invoiceNumber) : '' });
     });
   });
   // The original movement is authoritative even when the invoice's items were edited.

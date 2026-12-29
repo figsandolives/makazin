@@ -354,7 +354,7 @@ function voucherPage(view, cfg) {
         }
         const dates = key ? keyDates(key) : {};
         return clean({ itemId: it.itemId, itemType: it.itemType, name: it.name, qty: Number(it.qty), unitId: it.unitId || null, unitName: it.unitName || null,
-          batchKey: key, productionDate: dates.productionDate || null, expiryDate: dates.expiryDate || null, alloc, locId: locMode() && multiLoc(it.itemType, it.itemId, mainBranch()) ? it.locId || null : null });
+          batchKey: key, productionDate: dates.productionDate || null, expiryDate: dates.expiryDate || null, alloc, ...(it.noStock ? { noStock: true } : {}), locId: locMode() && multiLoc(it.itemType, it.itemId, mainBranch()) ? it.locId || null : null });
       });
       const wantPrint = !!($('#fPrint', dr) || {}).checked;
       const btn = $('#fSave', dr); saving = true; btn.classList.add('loading');
@@ -538,22 +538,40 @@ const ISSUE_TYPES = ['order', 'production', 'use'];
 // a cashier invoice already took its stock when it was made, a platform invoice never does.
 // Order vouchers saved before the invoice was checked have no invoiceSource and still take nothing.
 const issueDeducts = r => r.issueType === 'production' || r.issueType === 'use' || (r.issueType === 'order' && r.invoiceSource === 'online');
-/* Finds the invoice an order voucher names: {state: ok|missing|cancelled|offline, source, number, order}.
-   An online number may be typed without its letter (13101 = W13101) unless a cashier invoice has that number. */
-async function issueInvoice(raw, fresh) {
-  const no = icNo(raw).toUpperCase().replace(/^#/, ''), digits = /^\d+$/.test(no);
-  const variants = digits ? [...new Set([no, Number(no), ...[3, 4, 5, 6].map(n => no.padStart(n, '0'))])] : [no];
-  const sales = (await Promise.all(['invoiceNumber', 'orderNumber'].map(child => LIVE.findAll('orders', child, variants)))).flat();
-  const findOnline = () => Object.values(OO.rows).filter(o => { const id = String(o.orderId).toUpperCase(); return id === no || (digits && id.replace(/^[A-Z]+/, '') === no); });
-  const load = async () => { while (OO.busy) await new Promise(r => setTimeout(r, 100)); await refreshOnline(); };
-  if (fresh || !OO.loaded || OO.error || (!sales.length && !findOnline().length)) await load();
-  const pickLive = list => list.filter(o => !oCancelled(o)).sort((a, b) => oTime(b) - oTime(a))[0];
-  const sale = pickLive(sales), online = pickLive(findOnline());
-  if (sale) return { state: 'ok', source: 'cashier', number: String(raw).trim(), order: sale, also: online ? String(online.orderId) : '' };
+// noStock = a line of an older voucher whose item was counted after it: the count already has it (issue-update.js)
+const issueMoves = r => (issueDeducts(r) ? movesAt({ ...r, items: ivItems(r).filter(it => !it.noStock) }, r.branchId || mainBranch(), -1) : {});
+/* What was typed as an invoice number: {letter: W|R|'', num}. The storekeepers write an online number
+   without its letter and zeros (1234 = W01234) and may add a note after it («2630, Invoice from Yarmouk»). */
+function issueNo(raw) {
+  const m = /^#?\s*([A-Z]?)\s*0*(\d+)(?!\d)([^\d]*)$/.exec(toLatin(raw).trim().toUpperCase());
+  return m ? { letter: m[1], num: m[2] } : null;
+}
+/* The invoice a voucher made at `ts` means. The same number exists at the cashier (several times) and online,
+   so it is the one made closest to the voucher; a cancelled one only if no valid one is about as close.
+   → {state: ok|cancelled|missing, source, number, order, at, alt}; alt = the closest of the other source */
+const ISSUE_NEAR = 14 * 86400000;
+function issuePick(raw, ts, sales, online) {
+  const no = issueNo(raw); if (!no) return { state: 'missing' };
+  const mk = (source, o, at) => ({ state: oCancelled(o) ? 'cancelled' : 'ok', source, number: source === 'online' ? String(o.orderId) : String(raw).trim(), order: o, at, gap: Math.abs(at - ts) });
+  const all = [...(no.letter ? [] : sales.map(o => mk('cashier', o, icSaleTime(o)))),
+    ...online.filter(o => !no.letter || String(o.orderId).toUpperCase().startsWith(no.letter)).map(o => mk('online', o, rpClock(o)))].sort((a, b) => a.gap - b.gap);
+  if (!all.length) return { state: 'missing' };
+  const top = all[0].state === 'ok' ? all[0] : all.find(x => x.state === 'ok' && x.gap <= Math.max(ISSUE_NEAR, all[0].gap)) || all[0];
+  return { ...top, alt: all.find(x => x.source !== top.source && x.state === 'ok') || null };
+}
+const onlineNoIdx = () => { const m = new Map(); Object.values(OO.rows).forEach(o => { const no = issueNo(o.orderId); if (!no) return; if (!m.has(no.num)) m.set(no.num, []); m.get(no.num).push(o); }); return m; };
+async function onlineFresh() { while (OO.busy) await new Promise(r => setTimeout(r, 100)); await refreshOnline(); }
+/* Looks the typed number up for the form; adds the state 'offline' */
+async function issueInvoice(raw, ts, fresh) {
+  const no = issueNo(raw); if (!no) return { state: 'missing' };
+  const variants = [...new Set([no.num, Number(no.num), ...[3, 4, 5, 6].map(n => no.num.padStart(n, '0'))])];
+  const found = no.letter ? [] : (await Promise.all(['invoiceNumber', 'orderNumber'].map(child => LIVE.findAll('orders', child, variants)))).flat();
+  const sales = [...new Map(found.map(o => [o.id, o])).values()];
+  const pick = () => issuePick(raw, ts, sales, onlineNoIdx().get(no.num) || []);
+  let x = pick();
+  if (fresh || !OO.loaded || OO.error || x.state !== 'ok' || x.gap > ISSUE_NEAR) { await onlineFresh(); x = pick(); }
   // Without the platform's list an online invoice can be neither confirmed nor ruled out
-  if (OO.error) return { state: 'offline' };
-  if (online) return { state: 'ok', source: 'online', number: String(online.orderId), order: online };
-  return { state: sales.length || findOnline().length ? 'cancelled' : 'missing' };
+  return OO.error && !(x.state === 'ok' && x.gap <= ISSUE_NEAR) ? { state: 'offline' } : x;
 }
 const issueEmployees = () => [
   ...Object.entries(LIVE.cache.cashiers || {}).map(([id, c]) => [id, nameOf(c) || c.code || id]),
@@ -586,7 +604,8 @@ function issueDetails(r) {
 const issueMeta = r => [[t('iv.is.type'), issueTypeLabel(r.issueType)], [t('c.branch'), branchLabel(r.branchId)], [t('iv.is.employee'), issueEmpLabel(r)],
   ...(r.issueType === 'order' || r.invoiceNumber ? [[t('iv.is.invoice'), r.invoiceNumber ? `${r.invoiceNumber}${r.invoiceSource ? ` · ${t(`iv.is.src.${r.invoiceSource}`)}` : ''}` : '-']] : [])];
 
-PAGES.issue = view => voucherPage(view, {
+PAGES.issue = view => { const off = issueUpdateBar(view, () => issueVouchers(view)); return off; };
+const issueVouchers = view => voucherPage(view, {
   p: 'is', route: 'issue', path: 'stockIssue', numKey: 'issueNumber', counter: 'meta/issueCounter', ic: 'out', needsMain: true,
   watch: ['cashiers', 'issueEmployees', 'productionStaff', 'production'], mode: 'deduct', pickEmptyShows: true, state: { type: 'all' },
   filterHtml: st => `<div class="select tb-select">${icon('chevDown')}<select id="vType" aria-label="${t('iv.is.type')}"><option value="all">${t('iv.allTypes')}</option>${ISSUE_TYPES.map(x => `<option value="${x}" ${st.type === x ? 'selected' : ''}>${issueTypeLabel(x)}</option>`).join('')}</select></div>`,
@@ -609,7 +628,7 @@ PAGES.issue = view => voucherPage(view, {
   },
   init: (r, main) => ({ type: r ? r.issueType || 'order' : 'order', cashierId: r ? r.cashierId || '' : '', invoiceNumber: r ? r.invoiceNumber || '' : '', branchId: (r && r.branchId) || main,
     // An edit that keeps the invoice keeps how it was saved; `old` = saved before invoices were checked
-    invoiceSource: (r && r.invoiceSource) || null, savedNo: r && r.issueType === 'order' ? String(r.invoiceNumber || '') : null, savedSource: (r && r.invoiceSource) || null,
+    invoiceSource: (r && r.invoiceSource) || null, savedNo: r && r.issueType === 'order' ? String(r.invoiceNumber || '') : null, savedSource: (r && r.invoiceSource) || null, madeAt: (r && r.createdAt) || Date.now(),
     old: !!(r && r.issueType === 'order' && !r.invoiceSource), inv: null }),
   stockBranch: d => d.branchId,
   locMode: d => (issueDeducts({ issueType: d.type, invoiceSource: d.invoiceSource }) && d.branchId === mainBranch() ? 'out' : null),
@@ -617,17 +636,20 @@ PAGES.issue = view => voucherPage(view, {
     <div class="field"><label for="fType">${t('iv.is.type')}</label><div class="select"><select id="fType">${ISSUE_TYPES.map(x => `<option value="${x}" ${d.type === x ? 'selected' : ''}>${issueTypeLabel(x)}</option>`).join('')}</select>${icon('chevDown')}</div></div>
     <div class="field" data-for="emp"><label for="fEmp">${t('iv.is.employee')} <em>*</em></label>
       <div class="iv-inline"><div class="select"><select id="fEmp"></select>${icon('chevDown')}</div><button type="button" class="btn-icon" id="fEditEmp" aria-label="${t('iv.is.editEmployee')}" data-tip="${t('iv.is.editEmployee')}" data-tip-always>${icon('pencil')}</button><button type="button" class="btn-icon" id="fAddEmp" aria-label="${t('iv.is.addEmployee')}" data-tip="${t('iv.is.addEmployee')}" data-tip-always>${icon('plus')}</button></div><small class="err"></small></div>
-    <div class="field" data-for="inv"><label for="fInv">${t('iv.is.invoice')} <em>*</em></label><input id="fInv" value="${esc(d.invoiceNumber)}" autocomplete="off"><small class="err"></small><p class="hint" id="fInvHint"></p></div>`,
+    <div class="field" data-for="inv"><label for="fInv">${t('iv.is.invoice')} <em>*</em></label><input id="fInv" value="${esc(d.invoiceNumber)}" autocomplete="off"><small class="err"></small><p class="hint" id="fInvHint"></p><button type="button" class="link-btn" id="fInvAlt" hidden></button></div>`,
   bind: (dr, d, redraw) => {
     /* Look the invoice up as it is typed, and say what it is and whether this voucher takes stock */
-    let seq = 0, timer = 0;
-    const hint = txt => { $('#fInvHint', dr).textContent = txt; };
+    let seq = 0, timer = 0, want = null; // want = the source chosen with the switch button
+    const altBtn = $('#fInvAlt', dr);
+    const hint = txt => { $('#fInvHint', dr).textContent = txt; altBtn.hidden = true; };
     const showInv = () => {
       const x = d.inv; if (!x || x.state !== 'ok') { hint(x ? t(`iv.is.inv.${x.state}`) : ''); return; }
       const dup = x.source === 'online' ? Object.entries(LIVE.cache.stockIssue || {}).filter(([id, r]) => r && id !== d.editingId && r.issueType === 'order' && r.invoiceSource === 'online' && String(r.invoiceNumber) === x.number).map(([, r]) => `#${r.issueNumber ?? '-'}`) : [];
       hint([`${t(`iv.is.src.${x.source}`)} #${x.number}`, x.order && x.order.customerName, d.old ? t('iv.is.inv.old') : t(`iv.is.inv.${x.source}`),
-        dup.length ? `${t('iv.is.inv.dup')} ${dup.join('، ')}` : '', x.also ? t('iv.is.inv.also').replace('{n}', x.also) : ''].filter(Boolean).join(' — '));
+        x.at ? ymdLocal(x.at) : '', dup.length ? `${t('iv.is.inv.dup')} ${dup.join('، ')}` : ''].filter(Boolean).join(' — '));
+      if (x.alt) { altBtn.hidden = false; altBtn.textContent = t('iv.is.inv.alt').replace('{x}', `${t(`iv.is.src.${x.alt.source}`)} #${x.alt.number} (${ymdLocal(x.alt.at)})`); }
     };
+    altBtn.addEventListener('click', () => { if (d.inv && d.inv.alt) { want = d.inv.alt.source; d.check(); } });
     const kept = () => d.savedNo !== null && d.savedNo !== '' && d.invoiceNumber === d.savedNo;
     d.check = async fresh => {
       const mine = ++seq, no = d.invoiceNumber, was = d.invoiceSource;
@@ -635,7 +657,8 @@ PAGES.issue = view => voucherPage(view, {
       let inv = null;
       if (d.type === 'order' && no) {
         if (kept()) inv = { state: 'ok', source: d.savedSource, number: no };
-        else { hint(t('iv.is.inv.checking')); inv = await issueInvoice(no, fresh).catch(() => ({ state: 'offline' })); }
+        else { hint(t('iv.is.inv.checking')); inv = await issueInvoice(no, d.madeAt, fresh).catch(() => ({ state: 'offline' }));
+          if (want && inv.alt && inv.alt.source === want) inv = { ...inv.alt, alt: { ...inv, alt: null } }; }
       }
       if (mine !== seq) return;
       d.inv = inv && { ...inv, typed: no };
@@ -649,7 +672,7 @@ PAGES.issue = view => voucherPage(view, {
     $('#fType', dr).addEventListener('change', e => { d.type = e.target.value; show(); redraw(); d.check(); });
     $('#fEmp', dr).addEventListener('change', e => { d.cashierId = e.target.value; show(); });
     $('#fInv', dr).addEventListener('input', e => { 
-      d.invoiceNumber = e.target.value.trim(); d.inv = null; hint('');
+      d.invoiceNumber = e.target.value.trim(); d.inv = null; want = null; hint('');
       clearTimeout(timer); timer = setTimeout(() => d.check(), 500);
     });
     if (d.invoiceNumber) d.check();
@@ -684,9 +707,9 @@ PAGES.issue = view => voucherPage(view, {
       : !d.inv || d.inv.typed !== d.invoiceNumber ? [['#fInv', t('iv.is.inv.checking')]]
       : d.inv.state !== 'ok' ? [['#fInv', t(`iv.is.inv.${d.inv.state}`)]] : [])
   ],
-  build: d => ({ issueType: d.type, cashierId: d.cashierId, cashierName: issueEmployeeName(d.cashierId), invoiceNumber: d.type === 'order' ? d.inv.number : null, invoiceSource: d.type === 'order' ? d.invoiceSource : null,
+  build: d => ({ issueType: d.type, cashierId: d.cashierId, cashierName: issueEmployeeName(d.cashierId), invoiceNumber: d.type === 'order' ? d.inv.number : null, invoiceSource: d.type === 'order' ? d.invoiceSource : null, invoiceChecked: d.type === 'order' && !d.old ? true : null,
     productionStaffId: null, productionStaffName: null, branchId: d.branchId }),
-  moves: r => (issueDeducts(r) ? movesAt(r, r.branchId || mainBranch(), -1) : {}),
+  moves: issueMoves,
   canDelete: rec => (issueLinked(rec.id) ? t('iv.is.linked') : null),
   subtitle: r => issueTypeLabel(r.issueType),
   meta: issueMeta,
