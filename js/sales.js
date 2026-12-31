@@ -120,6 +120,8 @@ function oPay(o) {
   return (o && (o.paymentMethodName || o.paymentMethod || o.paymentMethodId)) || '-';
 }
 const oFee = o => (oCancelled(o) ? 0 : Number(o.deliveryFee ?? o.deliveryPrice ?? o.deliveryCharge ?? 0) || 0);
+// The chosen options of a line (size, fillings…), saved by the cashier
+const itemOptText = it => (S.lang === 'en' && it.optionsTextEn) || it.optionsText || '';
 function oItems(o) {
   const products = LIVE.cache.products || {};
   const src = Array.isArray(o && o.items) ? o.items.filter(Boolean) : Object.entries((o && o.items) || {}).map(([k, v]) => ({ productId: k, ...(v || {}) }));
@@ -193,7 +195,7 @@ function invoiceDoc(o) {
     <div style="text-align:end">${esc(oBranch(o))}<br>${esc(fmtDateTime(oTime(o)))}</div></header>
     <div class="meta">${meta.map(([k, v]) => `<div><small>${esc(k)}</small>${esc(v)}</div>`).join('')}</div>
     <table><thead><tr><th>${esc(t('o.product'))}</th><th class="n">${esc(t('c.qty'))}</th><th class="n">${esc(t('o.price'))}</th><th class="n">${esc(t('c.total'))}</th></tr></thead>
-    <tbody>${items.length ? items.map(it => `<tr><td>${esc(it.productName)}${it.notes || it.note ? `<div class="note">${esc(it.notes || it.note)}</div>` : ''}</td><td class="n">${esc(fmtNum(it.quantity, 3))} ${esc(it.unit || '')}</td><td class="n">${freeCell(it, m, it.price)}</td><td class="n">${freeCell(it, m, it.quantity * it.price)}</td></tr>`).join('') : `<tr><td colspan="4">—</td></tr>`}</tbody></table>
+    <tbody>${items.length ? items.map(it => `<tr><td>${esc(it.productName)}${itemOptText(it) ? `<div>${esc(itemOptText(it))}</div>` : ''}${it.notes || it.note ? `<div class="note">${esc(it.notes || it.note)}</div>` : ''}</td><td class="n">${esc(fmtNum(it.quantity, 3))} ${esc(it.unit || '')}</td><td class="n">${freeCell(it, m, it.price)}</td><td class="n">${freeCell(it, m, it.quantity * it.price)}</td></tr>`).join('') : `<tr><td colspan="4">—</td></tr>`}</tbody></table>
     <div class="totals">${oDiscount(o) > 0 ? `<div><span>${esc(t('o.discount'))}</span><b>-${m(oDiscount(o))}</b></div>` : ''}<div><span>${esc(t('o.net'))}</span><b>${m(oSub(o))}</b></div><div><span>${esc(t('o.fee'))}</span><b>${m(oFee(o))}</b></div><div><span>${esc(t('o.grand'))}</span><b>${m(oTotal(o))}</b></div></div></body></html>`;
 }
 
@@ -210,7 +212,7 @@ function invoiceDetails(o) {
     <div class="dr-body">
       <div class="info-grid three">${meta.map(([a, b]) => `<div><small>${a}</small><b>${esc(b ?? '-')}</b></div>`).join('')}</div>
       <div class="dr-items"><table class="dt compact"><thead><tr><th>${t('o.product')}</th><th class="end">${t('c.qty')}</th><th class="end">${t('o.price')}</th><th class="end">${t('c.total')}</th></tr></thead>
-        <tbody>${items.length ? items.map(it => `<tr><td data-label="${t('o.product')}"><b>${esc(it.productName)}</b>${it.notes || it.note ? `<small class="muted"> — ${esc(it.notes || it.note)}</small>` : ''}</td>
+        <tbody>${items.length ? items.map(it => `<tr><td data-label="${t('o.product')}"><b>${esc(it.productName)}</b>${itemOptText(it) ? `<small> — ${esc(itemOptText(it))}</small>` : ''}${it.notes || it.note ? `<small class="muted"> — ${esc(it.notes || it.note)}</small>` : ''}</td>
           <td data-label="${t('c.qty')}" class="end num">${qtyFmt(it.quantity)} <small>${esc(it.unit || '')}</small></td><td data-label="${t('o.price')}" class="end num">${freeCell(it, m, it.price)}</td><td data-label="${t('c.total')}" class="end num">${freeCell(it, m, it.quantity * it.price)}</td></tr>`).join('')
           : `<tr><td colspan="4" class="muted">—</td></tr>`}</tbody></table></div>
       <div class="inv-totals">${oDiscount(o) > 0 ? `<div class="neg"><span>${t('o.discount')}</span><b class="num">-${m(oDiscount(o))}</b></div>` : ''}<div><span>${t('o.net')}</span><b class="num">${m(oSub(o))}</b></div><div><span>${t('o.fee')}</span><b class="num">${m(oFee(o))}</b></div><div class="grand"><span>${t('o.grand')}</span><b class="num">${m(oTotal(o))}</b></div></div>
@@ -504,7 +506,7 @@ PAGES.orders = view => {
     function paintLines() {
       paintDiscItem();
       $('#eLines', dr).innerHTML = d.items.length ? `<div class="ed-line ed-head"><span>${t('o.product')}</span><span>${t('c.qty')}</span><span>${t('o.unit')}</span><span>${t('o.price')}</span><span>${t('c.total')}</span><span></span></div>` + d.items.map((it, i) => `
-        <div class="ed-line" data-i="${i}"><span class="cell-2"><b>${esc(it.productName)}</b>${it.productNameEn ? `<small>${esc(it.productNameEn)}</small>` : ''}</span>
+        <div class="ed-line" data-i="${i}"><span class="cell-2"><b>${esc(it.productName)}</b>${it.productNameEn ? `<small>${esc(it.productNameEn)}</small>` : ''}${itemOptText(it) ? `<small>${esc(itemOptText(it))}</small>` : ''}</span>
           <input data-f="quantity" type="number" min="0.001" step="0.001" dir="ltr" value="${esc(it.quantity)}" aria-label="${t('c.qty')}">
           <input data-f="unit" value="${esc(it.unit || 'حبة')}" aria-label="${t('o.unit')}">
           <input data-f="price" type="number" min="0" step="0.001" dir="ltr" value="${esc(it.price)}" aria-label="${t('o.price')}">
@@ -555,7 +557,8 @@ PAGES.orders = view => {
     const addPicked = () => {
       const p = (LIVE.cache.products || {})[d.pick]; if (!p) return;
       const q = Number($('#eQty', dr).value) > 0 ? Number($('#eQty', dr).value) : 1;
-      const ex = d.items.find(it => it.productId === d.pick);
+      const ex = d.items.find(it => it.productId === d.pick && !it.optionsText);
+      if (hasOptions(p)) toast(t('o.optManual'), { tone: 'info', ic: 'info' });
       if (ex) { ex.quantity = ex.qty = (Number(ex.quantity) || 0) + q; ex.total = r3(ex.quantity * ex.price); }
       else d.items.push({ productId: d.pick, productName: p.nameAr || p.name || nameOf(p), productNameEn: p.nameEn || '', name: p.nameAr || p.name || nameOf(p), price: Number(p.price || 0), quantity: q, qty: q, unit: p.unit || 'حبة', notes: '', total: r3(Number(p.price || 0) * q) });
       $('#eQty', dr).value = 1; $('#eQ', dr).value = ''; search('');

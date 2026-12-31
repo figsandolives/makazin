@@ -364,7 +364,7 @@ function itemsPage(view, kind) {
     let barcode = newBarcode();
     while (bcs.has(barcode)) barcode = newBarcode();
     const keep = ['nameAr', 'nameEn', 'name', 'cost', 'unitId', 'countryOriginId', 'categoryId', 'fixedExpiryEnabled', 'fixedProductionDate', 'fixedExpiryDate',
-      'unitDefinitionQty', 'unitDefinitionUnitId', 'minStock', 'reorderPoint', 'maxStock', ...(isP ? ['price'] : [])];
+      'unitDefinitionQty', 'unitDefinitionUnitId', 'minStock', 'reorderPoint', 'maxStock', ...(isP ? ['price', 'optionGroups'] : [])];
     const main = mainBranch(), copy = {};
     keep.forEach(k => { if (src[k] !== undefined) copy[k] = src[k]; });
     Object.assign(copy, { code: fixedCode(C.prefix, usedItemCodes()), barcode, openingQty: 0, mainBranchId: main, stockByBranch: main ? { [main]: 0 } : {},
@@ -475,7 +475,7 @@ function itemsPage(view, kind) {
           <div class="field"><label for="fAr">${t('it.nameAr')} <em>*</em></label><input id="fAr" dir="rtl" value="${esc(it ? it.nameAr || it.name || '' : '')}" autocomplete="off"><small class="err"></small></div>
           <div class="field"><label for="fEn">${t('it.nameEn')} <em>*</em></label><input id="fEn" dir="ltr" value="${v('nameEn')}" autocomplete="off"><small class="err"></small></div>
           <div class="field"><label for="fCost">${t('it.cost')}</label>${numIn('fCost', 'cost')}</div>
-          ${isP ? `<div class="field"><label for="fPrice">${t('it.price')}</label>${numIn('fPrice', 'price')}</div>` : ''}
+          ${isP ? `<div class="field"><label for="fPrice" id="fPriceL">${t('it.price')}</label>${numIn('fPrice', 'price')}</div>` : ''}
           <div class="field"><label for="fUnit">${t('it.unit')} <em>*</em></label><div class="select"><select id="fUnit">${optsHtml(units, it ? it.unitId || '' : '', t('it.chooseUnit'))}</select>${icon('chevDown')}</div><small class="err"></small></div>
           <div class="field"><label for="fOrigin">${t('it.origin')}</label><div class="select"><select id="fOrigin">${optsHtml(origins, it ? it.countryOriginId || '' : '', '—')}</select>${icon('chevDown')}</div></div>
         </div>
@@ -499,6 +499,7 @@ function itemsPage(view, kind) {
           <div class="field"><label for="fRe">${t('it.reorder')}</label>${numIn('fRe', 'reorderPoint')}</div>
           <div class="field"><label for="fMax">${t('it.max')}</label>${numIn('fMax', 'maxStock')}</div>
         </div>
+        ${isP ? '<div class="opt-wrap" id="fOptions"></div>' : ''}
         <div class="bc-preview"><div><small>${t('it.preview')}</small><canvas id="fBcPrev" height="80"></canvas><span class="muted" id="fBcBad"></span></div>
           <button type="button" class="btn btn-ghost btn-sm" id="fBcDl">${icon('download')}<span>${t('it.downloadBc')}</span></button></div>
       </form>
@@ -507,6 +508,7 @@ function itemsPage(view, kind) {
 
     const err = (sel, msg) => { const f = $(sel, dr).closest('.field'); f.classList.toggle('invalid', !!msg); $('.err', f).textContent = msg || ''; };
     $$('input, select', dr).forEach(i => i.addEventListener('input', () => { const f = i.closest('.field'); f && f.classList.contains('invalid') && err('#' + i.id, ''); }));
+    const options = isP ? optionsEditor($('#fOptions', dr), it && it.optionGroups, n => { $('#fPriceL', dr).textContent = t(n ? 'opt.basePrice' : 'it.price'); }) : null;
     const bc = $('#fBc', dr), prev = $('#fBcPrev', dr);
     let bcT;
     const preview = () => {
@@ -554,6 +556,7 @@ function itemsPage(view, kind) {
       if (fixedOn && !prodDate) { err('#fProd', t('it.datesBoth')); bad = true; }
       if (fixedOn && !expDate) { err('#fExp', t('it.datesBoth')); bad = true; }
       if (bad) { const f = $('.invalid input, .invalid select', dr) || $('#fDefQty', dr); f && f.focus(); return; }
+      if (options && !options.check()) return;
       const cur = id ? (LIVE.cache[C.path] || {})[id] : null;
       if (id && !cur) { toast(t('it.goneElsewhere'), { tone: 'danger', ic: 'alert' }); closeLayers(); return; }
       const openInput = id ? 0 : num('#fOpen');
@@ -561,7 +564,7 @@ function itemsPage(view, kind) {
       const payload = {
         code: id ? (keepOrReplaceCode(val('#fCode'), C.prefix, id) || fixedCode(C.prefix, usedItemCodes(id))) : normalizeItemCode(val('#fCode'), C.prefix),
         barcode: val('#fBc'), nameAr, nameEn, cost: num('#fCost'),
-        ...(isP ? { price: num('#fPrice') } : {}),
+        ...(isP ? { price: num('#fPrice'), optionGroups: options.value() } : {}),
         unitId, countryOriginId: val('#fOrigin') || null,
         ...(isP ? { fixedExpiryEnabled: fixedOn, fixedProductionDate: fixedOn ? prodDate : null, fixedExpiryDate: fixedOn ? expDate : null } : {}),
         unitDefinitionQty: defQty && defUnit ? defQty : null, unitDefinitionUnitId: defQty && defUnit ? defUnit : null,
