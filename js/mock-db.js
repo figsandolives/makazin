@@ -65,6 +65,9 @@ window.MOCK_DB = (() => {
     deliveryZones: { z1: { nameAr: 'حولي', nameEn: 'Hawalli' }, z2: { nameAr: 'السالمية', nameEn: 'Salmiya' }, z3: { nameAr: 'الجابرية', nameEn: 'Jabriya' }, z4: { nameAr: 'منطقة اليرموك', nameEn: 'Yarmouk' } },
     cashiers: { k1: { name: 'كاشير حولي', code: 'C1' }, k2: { name: 'كاشير اليرموك', code: 'C2' } },
     tables: { tb1: { tableNumber: '1', branchId: 'main', location: 'الصالة', active: true }, tb2: { tableNumber: '2', branchId: 'main', location: 'الصالة', active: true }, tb3: { tableNumber: '5', branchId: 'main', location: 'الجلسة الخارجية', active: true }, tb4: { tableNumber: '1', branchId: 'yarmouk', active: true } },
+    signDevices: {
+      'sd-mock0000000000000001': { kind: 'iPhone', model: '12 / 13 / 14', screen: '390×844', installed: true, online: true, firstSeenAt: Date.now() - 864e5, lastSeenAt: Date.now() - 6e4 }
+    },
     devices: {
       'dev-hw7k2m9p-a1b2': { label: 'كاشير حولي 1', page: 'cashier', deviceId: 'dev-hw7k2m9p-a1b2', branchId: 'main', branchNameAr: 'الفرع الرئيسي', branchNameEn: 'Main branch', lastSeen: now - 60e3 },
       'dev-yr3q8z1c-c3d4': { label: 'كاشير اليرموك', page: 'cashier', deviceId: 'dev-yr3q8z1c-c3d4', branchId: 'yarmouk', branchNameAr: 'اليرموك', branchNameEn: 'Yarmouk', lastSeen: now - 3 * DAY },

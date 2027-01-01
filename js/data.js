@@ -54,7 +54,7 @@ const NAV = [
   { section: 'sec.main', items: ['reports', 'orders', 'online-orders', 'employee-journal', 'customers', 'products', 'product-info', 'product-categories', 'units', 'item-card', 'storage-locations', 'sticker-maker', 'production-tracking'] },
   { group: 'grp.inventory', icon: 'warehouse', items: ['stock-materials', 'material-categories', 'issue', 'production', 'production-staff', 'stocktake', 'receiving', 'transfers', 'cashier-requests', 'return-warehouse', 'damaged-returns'] },
   { group: 'grp.suppliers', icon: 'truck', items: ['suppliers', 'purchases', 'supplier-returns'] },
-  { group: 'grp.admin', icon: 'shield', items: ['pending-movements', 'devices', 'users', 'tables', 'branches', 'delivery-fees', 'discounts', 'order-types', 'payment-methods'] }
+  { group: 'grp.admin', icon: 'shield', items: ['pending-movements', 'devices', 'sign-devices', 'users', 'tables', 'branches', 'delivery-fees', 'discounts', 'order-types', 'payment-methods'] }
 ];
 
 const ROUTE_ICON = {
@@ -62,7 +62,7 @@ const ROUTE_ICON = {
   'product-info': 'info', 'product-categories': 'layers', units: 'ruler', 'item-card': 'idcard', 'storage-locations': 'pin', 'sticker-maker': 'tag',
   'production-tracking': 'activity', 'stock-materials': 'box', 'material-categories': 'folder', issue: 'out', production: 'factory',
   'production-staff': 'hardhat', stocktake: 'clipcheck', receiving: 'in', transfers: 'swap', 'cashier-requests': 'send', 'return-warehouse': 'undo',
-  'damaged-returns': 'trash', suppliers: 'truck', purchases: 'cart', 'supplier-returns': 'ret', 'pending-movements': 'clock', devices: 'monitor',
+  'damaged-returns': 'trash', suppliers: 'truck', purchases: 'cart', 'supplier-returns': 'ret', 'pending-movements': 'clock', devices: 'monitor', 'sign-devices': 'signature',
   users: 'usercog', tables: 'utensils', branches: 'building', 'delivery-fees': 'bike', discounts: 'percent', 'order-types': 'list', 'payment-methods': 'card'
 };
 

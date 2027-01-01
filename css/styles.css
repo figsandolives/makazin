@@ -1928,6 +1928,7 @@ tr.pt-empty td { color: var(--text-3); }
 .dv-table .dv-label:focus { outline: 2px solid color-mix(in srgb, var(--primary) 40%, transparent); border-color: var(--primary); }
 .dv-table .dv-br { min-width: 170px; }
 .dv-table tr.dv-me td { background: color-mix(in srgb, var(--primary) 5%, transparent); }
+.sd-link { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } .sd-link b { padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-2); overflow-wrap: anywhere; }
 .dv-code { display: flex; gap: 8px; } .dv-code input { flex: 1; min-width: 0; }
 
 /* ---------- المستخدمون ---------- */
